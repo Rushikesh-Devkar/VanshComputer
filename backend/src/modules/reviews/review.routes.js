@@ -14,7 +14,9 @@ const submitLimit = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, message: { mes
 const managers = [requireAuth, requireRole('owner', 'manager')];
 
 router.get('/', c.listPublic);
-router.post('/', submitLimit, upload.array('images', 3), c.submit);
+router.get('/mine', requireAuth('customer'), requireRole('customer'), c.mine);
+router.post('/', submitLimit, requireAuth('customer'), requireRole('customer'), upload.array('images', 3), c.submit);
+router.put('/:id', submitLimit, requireAuth('customer'), requireRole('customer'), upload.array('images', 3), c.updateMine);
 router.get('/admin', ...managers, c.listAdmin);
 router.patch('/:id/status', ...managers, c.setStatus);
 router.delete('/:id', ...managers, c.remove);

@@ -23,10 +23,6 @@ Rotate credentials in this order. Perform each change, verify it, and then move 
 5. **Brevo API key**
    - Revoke or rotate the old Brevo API key.
    - Update `BREVO_API_KEY` and `MAIL_FROM` on Render.
-6. **ADMIN_KEY**
-   - If an `ADMIN_KEY` exists in any environment or deployment configuration, rotate it and update it on Render.
-   - Remove any unused `ADMIN_KEY` entry.
-
 ## Updating Render
 
 In the Render dashboard:

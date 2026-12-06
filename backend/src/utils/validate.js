@@ -38,6 +38,7 @@ const productBase = z.object({
   type: z.enum(['new', 'refurbished']),
   sku: z.string().trim().min(1).max(100),
   hsnCode: z.string().trim().max(8).optional().default(''),
+  gstRate: z.number().min(0).max(100).nullable().optional().default(null),
   specs: z.object({
     cpu: z.string().optional().default(''),
     ram: z.string().optional().default(''),

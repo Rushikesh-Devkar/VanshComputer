@@ -1,6 +1,27 @@
 const Product = require('./product.model');
+const Review = require('../reviews/review.model');
 const v = require('../../utils/validate');
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isProductStaff = (req) => req.user && ['owner', 'manager', 'inventory'].includes(req.user.role);
+const positiveInt = (value, fallback) => {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+async function attachRatingSummaries(products) {
+  if (!products.length) return products;
+  const summaries = await Review.aggregate([
+    { $match: { product: { $in: products.map((product) => product._id) }, status: 'approved' } },
+    { $group: { _id: '$product', average: { $avg: '$rating' }, count: { $sum: 1 } } },
+  ]);
+  const byProduct = new Map(summaries.map((summary) => [
+    String(summary._id),
+    { average: Math.round(summary.average * 10) / 10, count: summary.count },
+  ]));
+  return products.map((product) => ({
+    ...(typeof product.toObject === 'function' ? product.toObject() : product),
+    ratingSummary: byProduct.get(String(product._id)) || { average: 0, count: 0 },
+  }));
+}
 
 exports.list = async (req, res, next) => {
   try {
@@ -33,12 +54,20 @@ exports.list = async (req, res, next) => {
       const search = new RegExp(escapeRegex(req.query.q), 'i');
       filter.$or = [{ name: search }, { brand: search }, { subcategory: search }, { sku: search }];
     }
-    // Public listing mein sirf active products; admin ?status=sold/archived maang sakta hai
-    filter.status = req.query.status || 'active';
+    const requestedStatus = String(req.query.status || '');
+    filter.status = isProductStaff(req) && ['active', 'sold', 'archived'].includes(requestedStatus)
+      ? requestedStatus
+      : 'active';
 
     const sort = req.query.sort === 'priceAsc' ? { price: 1 } : req.query.sort === 'priceDesc' ? { price: -1 } : { createdAt: -1 };
-    const products = await Product.find(filter).sort(sort);
-    res.json(products);
+    const page = positiveInt(req.query.page, 1);
+    const limit = Math.min(60, positiveInt(req.query.limit, 24));
+    const [foundItems, total] = await Promise.all([
+      Product.find(filter).sort(sort).skip((page - 1) * limit).limit(limit),
+      Product.countDocuments(filter),
+    ]);
+    const items = await attachRatingSummaries(foundItems);
+    res.json({ items, total, page, pages: Math.ceil(total / limit) });
   } catch (error) {
     next(error);
   }
@@ -53,8 +82,12 @@ exports.getOne = async (req, res, next) => {
     if (!product) {
       return res.status(404).json({ message: 'Product not found' });
     }
+    if (product.status === 'archived' && !isProductStaff(req)) {
+      return res.status(404).json({ message: 'Product not found' });
+    }
 
-    res.json(product);
+    const [productWithRating] = await attachRatingSummaries([product]);
+    res.json(productWithRating);
   } catch (error) {
     next(error);
   }
@@ -77,8 +110,10 @@ exports.update = async (req, res, next) => {
     if (!existing) return res.status(404).json({ message: 'Product not found' });
 
     if (fields.stock != null) {
-      if (fields.stock <= 0) fields.status = 'sold';
-      else if (fields.status !== 'archived' && (existing.status === 'sold' || fields.status === 'sold')) fields.status = 'active';
+      if (fields.status !== 'archived') {
+        if (fields.stock <= 0) fields.status = 'sold';
+        else if (existing.status === 'sold' || fields.status === 'sold') fields.status = 'active';
+      }
     } else if (fields.status == null && existing.status !== 'archived') {
       fields.status = existing.stock <= 0 ? 'sold' : 'active';
     }

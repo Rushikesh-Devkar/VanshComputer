@@ -1,8 +1,11 @@
 const router = require('express').Router();
 const rateLimit = require('express-rate-limit');
-const { requireAuth, requireRole } = require('../../middleware/auth');
+const { requireAuth, requireRole, optionalCustomerAuth } = require('../../middleware/auth');
 const c = require('./order.controller');
 const shipping = require('./shipping.controller');
+const invoices = require('./invoice.controller');
+const pincode = require('./pincode.controller');
+const coupons = require('./coupon.controller');
 
 const quoteLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, message: { message: 'Too many price checks. Please try again later.' } });
 const checkoutLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, message: { message: 'Too many checkout attempts. Please try again later.' } });
@@ -11,19 +14,27 @@ const trackingLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 15, message: 
 const receiptLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 15, message: { message: 'Too many order detail requests. Please try again later.' } });
 const mineLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 60, message: { message: 'Too many order requests. Please try again later.' } });
 const cancelLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 15, message: { message: 'Too many cancellation attempts. Please try again later.' } });
+const pincodeLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, message: { message: 'Too many PIN lookup attempts. Please try again later.' } });
 const managers = [requireAuth, requireRole('owner', 'manager')];
 
 router.get('/shipping', shipping.get);
+router.get('/pincode/:pin', pincodeLimit, pincode.lookup);
 router.put('/shipping', ...managers, shipping.update);
-router.post('/quote', quoteLimit, c.quote);
+router.post('/quote', quoteLimit, optionalCustomerAuth, c.quote);
 router.post('/', checkoutLimit, requireAuth('customer'), requireRole('customer'), c.create);
 router.get('/mine', mineLimit, requireAuth('customer'), requireRole('customer'), c.accountOrders);
 router.get('/mine/:orderNumber', receiptLimit, requireAuth('customer'), requireRole('customer'), c.mineDetail);
+router.get('/mine/:orderNumber/invoice', receiptLimit, requireAuth('customer'), requireRole('customer'), invoices.mine);
 router.post('/mine/:orderNumber/cancel', cancelLimit, requireAuth('customer'), requireRole('customer'), c.cancelMine);
 router.post('/track', trackingLimit, requireAuth('customer'), requireRole('customer'), c.track);
 router.post('/:orderNumber/receipt', receiptLimit, c.receipt);
 router.post('/:orderNumber/payment/verify', verifyLimit, c.verifyPayment);
+router.get('/admin/export', ...managers, c.adminExport);
+router.get('/admin/coupons', ...managers, coupons.list);
+router.post('/admin/coupons', ...managers, coupons.create);
+router.patch('/admin/coupons/:id', ...managers, coupons.update);
 router.get('/admin', ...managers, c.adminList);
+router.get('/admin/:id/invoice', ...managers, invoices.admin);
 router.patch('/admin/:id', ...managers, c.adminUpdate);
 router.post('/admin/:id/refund', ...managers, c.adminRefund);
 

@@ -6,11 +6,12 @@ const WebhookEvent = require('./webhook-event.model');
 const ShippingSettings = require('./shipping.model');
 const { itemsSchema, addressSchema, quoteAddressSchema, customerSchema, trackingSchema, policyConsentSchema } = require('./schemas');
 const service = require('./order.service');
-const { normalizeIndianPhone } = require('../../utils/phone');
 const { escapeHtml, appAdminUrl, notifyOwner } = require('../../utils/ownerAlerts');
 const orderMails = require('../../utils/orderMails');
 const { sendSms } = require('../../utils/sms');
+const { normalizeIndianPhone } = require('../../utils/phone');
 const { buildTrackingUrl, validateHttpsUrl } = require('./tracking');
+const invoiceService = require('./invoice.service');
 
 const reservationMinutes = () => Math.min(60, Math.max(5, Number(process.env.PAYMENT_RESERVATION_MINUTES) || 15));
 const deliveryOtpHash = (orderNumber, otp) =>
@@ -142,10 +143,14 @@ exports.verifySignature = (message, signature, secret) => {
 
 exports.quote = async (req, res, next) => {
   try {
-    const input = z.object({ items: itemsSchema, address: quoteAddressSchema }).strict().parse(req.body);
-    const quote = await service.priceQuote(input.items, input.address);
+    const input = z.object({
+      items: itemsSchema,
+      address: quoteAddressSchema,
+      couponCode: z.string().trim().max(40).optional(),
+    }).strict().parse(req.body);
+    const quote = await service.priceQuote(input.items, input.address, null, input.couponCode, req.user?._id);
     const { taxSnapshot, ...displayQuote } = quote;
-    res.json({ ...displayQuote, currency: 'INR', taxStatus: 'not_configured' });
+    res.json({ ...displayQuote, currency: 'INR', taxStatus: taxSnapshot.status, gstCalculationEnabled: taxSnapshot.gstCalculationEnabled });
   } catch (error) { next(error); }
 };
 
@@ -173,9 +178,9 @@ exports.create = async (req, res, next) => {
       console.warn('PAYMENT_NOT_READY', gatewayDiagnostics());
       return res.status(503).json({ message: paymentSetupMessage('Online') });
     }
-    const input = z.object({ customer: customerSchema, address: addressSchema, items: itemsSchema, expectedTotal: z.number().finite().nonnegative(), checkoutRequestId: z.string().uuid(), accessToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), ...policyConsentSchema.shape }).strict().parse(req.body);
+    const input = z.object({ customer: customerSchema, address: addressSchema, items: itemsSchema, expectedTotal: z.number().finite().nonnegative(), couponCode: z.string().trim().max(40).optional(), checkoutRequestId: z.string().uuid(), accessToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/), ...policyConsentSchema.shape }).strict().parse(req.body);
     if (!req.user || req.user.role !== 'customer') return res.status(403).json({ message: 'Sign in to your customer account before placing an order.' });
-    if (input.customer.email.toLowerCase() !== req.user.email) return res.status(400).json({ message: 'Use the email address linked to your account.' });
+    if (!req.user.phoneVerifiedAt || !req.user.phone) return res.status(403).json({ message: 'Verify your account phone number before placing an order.' });
     accessToken = input.accessToken;
     checkoutRequestId = input.checkoutRequestId;
     const accessTokenHash = crypto.createHash('sha256').update(accessToken).digest('hex');
@@ -185,12 +190,12 @@ exports.create = async (req, res, next) => {
       if (priorCheckoutEnded(prior)) return res.status(409).json({ message: 'This checkout has ended. Please start again.' });
       return res.status(prior.razorpayOrderId ? 200 : 202).json(paymentOrderPayload(prior, accessToken, !prior.razorpayOrderId));
     }
-    const phone = normalizeIndianPhone(input.customer.phone);
+    const phone = normalizeIndianPhone(req.user.phone);
     if (!phone) return res.status(400).json({ message: 'Enter a valid Indian mobile number.' });
-    const address = { ...input.address, state: 'Maharashtra' };
+    const address = { ...input.address };
     const reserved = await service.reserveAndCreate({
-      customer: { ...input.customer, phone }, customerAccountId: req.user._id, address,
-      items: input.items, expectedTotal: input.expectedTotal, reservationMinutes: reservationMinutes(), accessTokenHash, checkoutRequestId,
+      customer: { ...input.customer, email: req.user.email, phone }, customerAccountId: req.user._id, address,
+      items: input.items, expectedTotal: input.expectedTotal, couponCode: input.couponCode, reservationMinutes: reservationMinutes(), accessTokenHash, checkoutRequestId,
       termsAccepted: input.termsAccepted, policyVersion: input.policyVersion,
     });
     order = reserved.order;
@@ -240,7 +245,7 @@ exports.accountOrders = async (req, res, next) => {
 exports.mineDetail = async (req, res, next) => {
   try {
     const order = await Order.findOne({ orderNumber: String(req.params.orderNumber).trim().toUpperCase(), customerAccount: req.user._id })
-      .select('+deliveryOtpEncrypted orderNumber items address subtotal discount shippingCharge total currency status paymentStatus razorpayPaymentId courierName trackingNumber trackingUrl deliveredAt createdAt statusHistory deliveryOtpExpiresAt')
+      .select('+deliveryOtpEncrypted orderNumber items address subtotal discount couponSnapshot shippingCharge total currency status paymentStatus razorpayPaymentId courierName trackingNumber trackingUrl deliveredAt createdAt statusHistory deliveryOtpExpiresAt taxSnapshot invoiceNumber invoiceDate')
       .lean();
     if (!order) return res.status(404).json({ message: 'Order details could not be verified.' });
     const items = (order.items || []).map(({ name, imageUrl, quantity, unitPrice, originalPrice, lineTotal, warrantyMonths, type }) =>
@@ -249,10 +254,11 @@ exports.mineDetail = async (req, res, next) => {
     if (['shipped', 'out_for_delivery'].includes(order.status) && order.deliveryOtpEncrypted && order.deliveryOtpExpiresAt && new Date(order.deliveryOtpExpiresAt) > new Date()) {
       deliveryOtp = decryptDeliveryOtp(order.deliveryOtpEncrypted);
     }
-    res.json({ orderNumber: order.orderNumber, items, address: order.address, subtotal: order.subtotal, discount: order.discount,
+    res.json({ orderNumber: order.orderNumber, items, address: order.address, subtotal: order.subtotal, discount: order.discount, couponSnapshot: order.couponSnapshot || null,
       shippingCharge: order.shippingCharge, total: order.total, currency: order.currency, status: order.status, paymentStatus: order.paymentStatus,
       ...(order.paymentStatus === 'captured' ? { paymentId: order.razorpayPaymentId } : {}), courierName: order.courierName, trackingNumber: order.trackingNumber, trackingUrl: order.trackingUrl || '',
       deliveredAt: order.deliveredAt, createdAt: order.createdAt,
+      gstCalculationEnabled: order.taxSnapshot?.gstCalculationEnabled === true, invoiceNumber: order.invoiceNumber || '',
       ...(deliveryOtp ? { deliveryOtp } : {}),
       statusHistory: (order.statusHistory || []).map(({ action, at }) => ({ action, at })) });
   } catch (error) { next(error); }
@@ -263,13 +269,14 @@ exports.receipt = async (req, res, next) => {
     const input = z.object({ accessToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict().parse(req.body);
     const hash = crypto.createHash('sha256').update(input.accessToken).digest('hex');
     const order = await Order.findOne({ orderNumber: req.params.orderNumber, accessTokenHash: hash })
-      .select('+accessTokenHash orderNumber customer.name address items subtotal discount shippingCharge total currency status paymentStatus razorpayPaymentId createdAt reservationExpiresAt courierName trackingNumber').lean();
+      .select('+accessTokenHash orderNumber customer.name address items subtotal discount couponSnapshot shippingCharge total currency status paymentStatus razorpayPaymentId createdAt reservationExpiresAt courierName trackingNumber taxSnapshot invoiceNumber invoiceDate').lean();
     if (!order) return res.status(404).json({ message: 'Order details could not be verified.' });
     res.json({ orderNumber: order.orderNumber, customer: { name: order.customer.name }, address: order.address,
-      items: order.items, subtotal: order.subtotal, discount: order.discount, shippingCharge: order.shippingCharge,
+      items: order.items, subtotal: order.subtotal, discount: order.discount, couponSnapshot: order.couponSnapshot || null, shippingCharge: order.shippingCharge,
       total: order.total, currency: order.currency, status: order.status, paymentStatus: order.paymentStatus,
       paymentId: order.paymentStatus === 'captured' ? order.razorpayPaymentId : '', createdAt: order.createdAt,
-      reservationExpiresAt: order.reservationExpiresAt, courierName: order.courierName, trackingNumber: order.trackingNumber });
+      reservationExpiresAt: order.reservationExpiresAt, courierName: order.courierName, trackingNumber: order.trackingNumber,
+      gstCalculationEnabled: order.taxSnapshot?.gstCalculationEnabled === true, invoiceNumber: order.invoiceNumber || '' });
   } catch (error) { next(error); }
 };
 
@@ -405,7 +412,10 @@ function notifyRefundReview(order, paymentId, detail) {
 
 async function applyCapturedPayment(order, paymentId, amountPaise, currency, source) {
   const current = await Order.findById(order._id).select('status paymentStatus reservationExpiresAt razorpayPaymentId');
-  if (current && current.status === 'paid' && current.paymentStatus === 'captured') return true;
+  if (current && current.status === 'paid' && current.paymentStatus === 'captured') {
+    if (order.taxSnapshot?.gstCalculationEnabled === true) await invoiceService.ensureInvoiceNumber(order._id);
+    return true;
+  }
 
   const amountMatches =
     Number(amountPaise) === Math.round(order.total * 100) &&
@@ -431,10 +441,11 @@ async function applyCapturedPayment(order, paymentId, amountPaise, currency, sou
 
   if (current && current.status === 'pending_payment' && current.reservationExpiresAt > new Date()) {
     const paid = await Order.updateOne({ _id: order._id, status: 'pending_payment', reservationExpiresAt: { $gt: new Date() } }, {
-      $set: { status: 'paid', paymentStatus: 'captured', ...(paymentId ? { razorpayPaymentId: paymentId } : {}) },
+      $set: { status: 'paid', paymentStatus: 'captured', paidAt: new Date(), ...(paymentId ? { razorpayPaymentId: paymentId } : {}) },
       $push: { statusHistory: { action: 'payment_captured', detail: `Verified Razorpay ${source === 'verify' ? 'payment verification' : 'webhook'}.`, at: new Date() } },
     });
     if (paid.modifiedCount) {
+      if (order.taxSnapshot?.gstCalculationEnabled === true) await invoiceService.ensureInvoiceNumber(order._id);
       notifyPaidOrder(order);
       orderMails.sendOrderConfirmed(order);
       return true;
@@ -546,19 +557,113 @@ exports.track = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+const adminOrderStatuses = ['pending_payment', 'paid', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'payment_failed', 'cancelled', 'expired', 'refund_pending', 'refund_review', 'refunded', 'partially_refunded', 'refund_failed'];
+const adminOrderQuerySchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  status: z.enum(adminOrderStatuses).optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  page: z.coerce.number().int().min(1).max(1000000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  attention: z.enum(['1', 'true']).optional(),
+}).strict().superRefine((query, context) => {
+  if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: '`to` must be on or after `from`.' });
+  }
+});
+
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function buildAdminOrderFilter(input) {
+  const query = adminOrderQuerySchema.parse(input);
+  const filter = {};
+  if (query.status) filter.status = query.status;
+  if (query.from || query.to) {
+    filter.createdAt = {};
+    if (query.from) filter.createdAt.$gte = new Date(query.from);
+    if (query.to) filter.createdAt.$lte = new Date(query.to);
+  }
+  if (query.q) {
+    const text = escapeRegex(query.q);
+    const phone = /^[+\d().\-\s]+$/.test(query.q) ? normalizeIndianPhone(query.q) : null;
+    const phonePattern = phone
+      ? new RegExp(`^${escapeRegex(phone)}$`, 'i')
+      : new RegExp(text, 'i');
+    filter.$or = [
+      { orderNumber: new RegExp(`^${text}`, 'i') },
+      { 'customer.phone': phonePattern },
+      { 'customer.name': new RegExp(text, 'i') },
+      { 'customer.email': new RegExp(text, 'i') },
+      { razorpayPaymentId: new RegExp(text, 'i') },
+      { trackingNumber: new RegExp(text, 'i') },
+    ];
+  }
+  if (query.attention) {
+    filter.$and = [
+      ...(filter.$and || []),
+      { $or: [{ status: { $in: ['refund_review', 'refund_failed', 'refund_pending'] } }, { status: 'paid' }] },
+    ];
+  }
+  return { filter, query };
+}
+
+exports.buildAdminOrderFilter = buildAdminOrderFilter;
+
 exports.adminList = async (req, res, next) => {
   try {
-    const filter = {};
-    if (req.query.status) filter.status = z.enum(['pending_payment', 'paid', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'payment_failed', 'cancelled', 'expired', 'refund_pending', 'refund_review', 'refunded', 'partially_refunded', 'refund_failed']).parse(req.query.status);
-    if (req.query.from || req.query.to) {
-      filter.createdAt = {};
-      if (req.query.from) filter.createdAt.$gte = new Date(z.string().datetime().parse(req.query.from));
-      if (req.query.to) filter.createdAt.$lte = new Date(z.string().datetime().parse(req.query.to));
-    }
-    if (req.query.q) filter.orderNumber = new RegExp('^' + String(req.query.q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    const orders = await Order.find(filter).sort({ createdAt: -1 }).limit(100).lean();
-    res.json(orders);
+    const { filter, query } = buildAdminOrderFilter(req.query);
+    const total = await Order.countDocuments(filter);
+    const pages = Math.max(1, Math.ceil(total / query.limit));
+    const page = Math.min(query.page, pages);
+    const items = await Order.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * query.limit)
+      .limit(query.limit)
+      .lean();
+    res.json({ items, total, page, pages });
   } catch (error) { next(error); }
+};
+
+const csvCell = (value) => {
+  let text = String(value ?? '');
+  if (/^\s*[=+\-@]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+};
+
+const csvRow = (values) => `${values.map(csvCell).join(',')}\r\n`;
+
+exports.adminExport = async (req, res, next) => {
+  let cursor;
+  try {
+    const { filter } = buildAdminOrderFilter(req.query);
+    cursor = Order.find(filter)
+      .select('orderNumber createdAt status paymentStatus customer.name customer.phone customer.email address items.name items.quantity subtotal discount shippingCharge total currency razorpayPaymentId razorpayRefundId courierName trackingNumber')
+      .sort({ createdAt: -1 })
+      .cursor();
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="orders.csv"');
+    res.write(csvRow(['Order number', 'Created at', 'Status', 'Payment status', 'Customer name', 'Phone', 'Email', 'Address', 'Items', 'Subtotal', 'Discount', 'Shipping', 'Total', 'Currency', 'Payment ID', 'Refund ID', 'Courier', 'Tracking number']));
+    for await (const order of cursor) {
+      const address = order.address || {};
+      const items = (order.items || []).map((item) => `${item.name} x ${item.quantity}`).join('; ');
+      const row = [
+        order.orderNumber, order.createdAt?.toISOString(), order.status, order.paymentStatus,
+        order.customer?.name, order.customer?.phone, order.customer?.email,
+        [address.line1, address.line2, address.city, address.district, address.state, address.pinCode].filter(Boolean).join(', '),
+        items, order.subtotal, order.discount, order.shippingCharge, order.total, order.currency,
+        order.razorpayPaymentId, order.razorpayRefundId, order.courierName, order.trackingNumber,
+      ];
+      if (!res.write(csvRow(row))) await new Promise((resolve, reject) => {
+        res.once('drain', resolve);
+        res.once('error', reject);
+      });
+    }
+    res.end();
+  } catch (error) {
+    if (cursor) await cursor.close().catch(() => {});
+    if (res.headersSent) return res.destroy(error);
+    next(error);
+  }
 };
 
 exports.adminUpdate = async (req, res, next) => {

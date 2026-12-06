@@ -34,7 +34,7 @@ body{background:#F3F6FA}.admin{max-width:none;margin:0;padding:0}.panel{backgrou
 
   <div class="dashboard" id="dashboard">
   <div class="admin-topbar"><div class="admin-brand"><img src="img/logo.jpg" alt=""><span>Vansh Computer Admin</span></div><h1 id="viewTitle">Banners</h1><button id="logout" class="btn line" type="button" hidden>Log out</button></div>
-  <div class="dashboard-layout"><aside class="sidebar" id="admin-sidebar"><div class="sidebar-brand"><img src="img/logo.jpg" alt="Vansh Computer logo"><strong>Vansh Computer</strong><span>Store administration</span></div><div class="sidebar-label">Manage store</div><nav aria-label="Admin sections"><a href="#banners" data-view="banners" data-owner-only><span class="nav-icon">▧</span>Banners</a><a href="#stories" data-view="stories" data-owner-only><span class="nav-icon">☆</span>Reviews &amp; Reels</a><a href="#products" data-view="products" data-sales-hide><span class="nav-icon">▦</span>Products</a><a href="#shipping" data-view="shipping" data-owner-only><span class="nav-icon">⌁</span>Shipping</a><a href="#orders" data-view="orders" data-owner-only><span class="nav-icon">▤</span>Orders</a><a href="#leads" data-view="leads" data-leads-only><span class="nav-icon">☎</span>Leads <b id="leadUnreadBadge" hidden>0</b></a><a href="#returns" data-view="returns" data-owner-only><span class="nav-icon">↩</span>Returns <b id="returnUnreadBadge" hidden>0</b></a></nav></aside><div class="dashboard-main" id="admin-main"><div class="admin-view active" data-panel="banners">
+  <div class="dashboard-layout"><aside class="sidebar" id="admin-sidebar"><div class="sidebar-brand"><img src="img/logo.jpg" alt="Vansh Computer logo"><strong>Vansh Computer</strong><span>Store administration</span></div><div class="sidebar-label">Manage store</div><nav aria-label="Admin sections"><a href="#banners" data-view="banners" data-owner-only><span class="nav-icon">▧</span>Banners</a><a href="#stories" data-view="stories" data-owner-only><span class="nav-icon">☆</span>Reviews &amp; Reels</a><a href="#products" data-view="products" data-sales-hide><span class="nav-icon">▦</span>Products</a><a href="#shipping" data-view="shipping" data-owner-only><span class="nav-icon">⌁</span>Shipping</a><a href="#orders" data-view="orders" data-owner-only><span class="nav-icon">▤</span>Orders</a><a href="#leads" data-view="leads" data-leads-only><span class="nav-icon">☎</span>Leads <b id="leadUnreadBadge" hidden>0</b></a><a href="#returns" data-view="returns" data-owner-only><span class="nav-icon">↩</span>Returns <b id="returnUnreadBadge" hidden>0</b></a><a href="#staff" data-view="staff" data-owner-only><span class="nav-icon">♙</span>Staff</a><a href="#security" data-view="security"><span class="nav-icon">⚿</span>My security</a></nav></aside><div class="dashboard-main" id="admin-main"><div class="admin-view active" data-panel="banners">
   <section class="panel" id="editor">
     <div class="section-links"><a href="#editor">Homepage banner</a><a href="#shopBannerForm">Shop offer banner</a><a href="#socialContent">Reviews &amp; Reels</a><a href="#productsPanel">Products</a><a href="#shippingPanel">Shipping Settings</a><a href="#ordersPanel">Orders</a></div>
     <h1>Homepage banner</h1><p class="hint">Update the banner text and optional image. “Shop Now” and “Get a Callback” stay on the banner automatically.</p>
@@ -84,10 +84,16 @@ body{background:#F3F6FA}.admin{max-width:none;margin:0;padding:0}.panel{backgrou
           <div class="field"><label for="returnShippingCharge">Return shipping charge (₹)</label><input id="returnShippingCharge" type="number" min="0" step="1"></div>
           <div class="field"><label style="font-weight:500"><input id="refundOriginalDelivery" type="checkbox"> Refund original delivery</label></div>
           <div class="field"><label for="refundProcessingDays">Refund processing days</label><input id="refundProcessingDays" type="number" min="0" max="90"></div>
-          <div class="field"><label for="gstin">GSTIN (optional; not used in totals)</label><input id="gstin" maxlength="20"></div>
-          <div class="field"><label for="gstRate">GST rate (optional; not used in totals)</label><input id="gstRate" type="number" min="0" max="100" step="0.01"></div>
+          <div class="field wide"><label style="font-weight:500"><input id="gstCalculationEnabled" type="checkbox"> Enable GST-inclusive checkout and tax invoices</label></div>
+          <div class="field"><label for="sellerLegalName">Seller legal name</label><input id="sellerLegalName" maxlength="200"></div>
+          <div class="field"><label for="gstin">Seller GSTIN</label><input id="gstin" maxlength="20"></div>
+          <div class="field wide"><label for="sellerAddress">Seller registered address</label><textarea id="sellerAddress" maxlength="1000"></textarea></div>
+          <div class="field"><label for="sellerState">Seller state</label><input id="sellerState" maxlength="80" value="Maharashtra"></div>
+          <div class="field"><label for="placeOfSupplyState">Place of supply state</label><input id="placeOfSupplyState" maxlength="80" value="Maharashtra"></div>
+          <div class="field"><label for="gstRate">Default GST rate (%)</label><input id="gstRate" type="number" min="0" max="100" step="0.01"></div>
+          <div class="field"><label for="shippingGstRate">Shipping GST rate (%)</label><input id="shippingGstRate" type="number" min="0" max="100" step="0.01" placeholder="Use default rate"></div>
         </div>
-        <p class="hint">GST fields are stored for future invoice setup only. Tax is not calculated until the GSTIN and applicable tax treatment are verified.</p>
+        <p class="hint">GST settings affect new orders only. Enter rates and place-of-supply details confirmed by your CA before enabling GST invoices. Product-specific rates override the default.</p>
         <div class="shipping-preview" id="shippingPreview" aria-live="polite"></div>
         <div class="actions"><button class="btn" type="submit">Save shipping settings</button><p class="status" id="shippingStatus" role="status"></p></div>
       </form>
@@ -95,13 +101,20 @@ body{background:#F3F6FA}.admin{max-width:none;margin:0;padding:0}.panel{backgrou
     <hr style="border:0;border-top:1px solid var(--line);margin:36px 0">
       <h2>Orders</h2><p class="hint">Review guest orders, verified payment status, and courier tracking. Payment status is confirmed only by verified Razorpay webhooks.</p>
       <form class="order-filters" id="orderFilters">
-        <label>Order number<input id="orderSearch" maxlength="24"></label>
+        <label>Order no / phone / name / email<input id="orderSearch" maxlength="200"></label>
         <label>Status<select id="orderStatusFilter"><option value="">All statuses</option><option>pending_payment</option><option>paid</option><option>processing</option><option>shipped</option><option>out_for_delivery</option><option>delivered</option><option>payment_failed</option><option>cancelled</option><option>expired</option><option>refund_pending</option><option>refund_review</option><option>refunded</option><option>refund_failed</option></select></label>
         <label>From<input id="orderFrom" type="date"></label><label>To<input id="orderTo" type="date"></label>
         <button class="btn" type="submit">Search orders</button>
+        <button class="btn line" id="needsAttention" type="button" aria-pressed="false">Needs attention</button>
+        <button class="btn line" id="exportOrders" type="button">Export CSV</button>
       </form>
       <div class="admin-list" id="adminOrders"><p class="hint">Loading orders...</p></div>
-    </section></div><div class="admin-view" data-panel="products"><section class="panel" id="productsPanel" style="display:none;margin-top:22px">
+      <div class="order-actions" id="orderPager" style="margin-top:16px">
+        <button class="btn line" id="orderPrev" type="button">Previous</button>
+        <span id="orderPageInfo" aria-live="polite">Page 1 of 1 · 0 orders</span>
+        <button class="btn line" id="orderNext" type="button">Next</button>
+      </div>
+    </section></div><div class="admin-view" data-panel="staff"><section class="panel"><h2>Staff accounts</h2><p class="hint">Create staff accounts and manage their roles, access, temporary passwords, and active sessions.</p><form class="product-form" id="staffForm"><div class="field"><label for="staffName">Name</label><input id="staffName" required minlength="2" maxlength="100"></div><div class="field"><label for="staffEmail">Email</label><input id="staffEmail" type="email" required maxlength="200"></div><div class="field"><label for="staffRole">Role</label><select id="staffRole"><option value="manager">Manager</option><option value="sales">Sales</option><option value="inventory">Inventory</option></select></div><div class="field"><label for="staffPassword">Temporary password (minimum 10 characters)</label><input id="staffPassword" type="password" required minlength="10" maxlength="100"></div><div class="actions wide"><button class="btn" type="submit">Create staff account</button><p class="status" id="staffStatus" role="status"></p></div></form><div id="staffList" class="admin-list"><p class="hint">Staff accounts will appear here.</p></div></section></div><div class="admin-view" data-panel="security"><section class="panel"><h2>Change my password</h2><p class="hint">Choose a new password with at least 10 characters. Other active sessions will be signed out.</p><form id="staffPasswordForm"><div class="field"><label for="staffCurrentPassword">Current password</label><input id="staffCurrentPassword" type="password" required autocomplete="current-password"></div><div class="field"><label for="staffNewPassword">New password</label><input id="staffNewPassword" type="password" required minlength="10" maxlength="100" autocomplete="new-password"></div><div class="field"><label for="staffConfirmPassword">Confirm new password</label><input id="staffConfirmPassword" type="password" required minlength="10" maxlength="100" autocomplete="new-password"></div><div class="actions"><button class="btn" type="submit">Change password</button><p class="status" id="staffPasswordStatus" role="status"></p></div></form><hr style="border:0;border-top:1px solid var(--line);margin:28px 0"><h3>Sign out everywhere</h3><p class="hint">This signs out this device and revokes every other active staff session for your account.</p><button class="btn line" id="logoutEverywhere" type="button">Log out everywhere</button></section></div><div class="admin-view" data-panel="products"><section class="panel" id="productsPanel" style="display:none;margin-top:22px">
     <div class="section-links"><a href="#editor">Banners</a><a href="#productsPanel">Products</a></div>
     <h1>Products</h1><p class="hint">Product photo optional hai. Laptop ki detailed specs bharo; accessories ke liye unke lagu fields hi bharo. Homepage par dikhane ke liye checkbox select karo.</p>
     <form id="productForm">
@@ -115,6 +128,7 @@ body{background:#F3F6FA}.admin{max-width:none;margin:0;padding:0}.panel{backgrou
         <div class="field"><label for="pType">Condition *</label><select id="pType"><option value="new">New</option><option value="refurbished">Refurbished</option></select></div>
         <div class="field"><label for="pSku">SKU / stock code *</label><input id="pSku" required maxlength="100"></div>
         <div class="field"><label for="pHsn">HSN code (optional)</label><input id="pHsn" maxlength="8" inputmode="numeric"></div>
+        <div class="field"><label for="pGstRate">Product GST rate (%) override</label><input id="pGstRate" type="number" min="0" max="100" step="0.01" placeholder="Use store default"></div>
         <div class="field"><label for="pPrice">Selling price (₹) *</label><input id="pPrice" type="number" min="1" required></div>
         <div class="field"><label for="pOriginalPrice">Original price (₹, optional)</label><input id="pOriginalPrice" type="number" min="1" placeholder="Before discount"></div>
         <div class="field"><label for="pStock">Quantity in stock</label><input id="pStock" type="number" min="0" value="1"></div>
@@ -142,10 +156,11 @@ body{background:#F3F6FA}.admin{max-width:none;margin:0;padding:0}.panel{backgrou
   <div class="return-modal-header" style="padding:18px 22px 0"><h2>Return details</h2><button type="button" class="admin-product-actions" id="closeReturnDetail">Close</button></div>
   <div class="return-modal-grid" id="returnDetailGrid"></div>
 </dialog>
-<footer class="site-footer"><small>Vansh Computer · <span id="adminAddress">Yashwantrao Chavan Rd, Sant Tukaram Nagar, Pimpri Colony, Pimpri-Chinchwad, Maharashtra 411018</span> · <span>+91 93561 14946</span> · <a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refund-policy.html">Returns &amp; refunds</a> · <a href="shipping-policy.html">Shipping</a> · <a href="warranty-policy.html">Warranty</a></small></footer>
+<footer class="site-footer"><small>Vansh Computer · <span id="adminAddress">Yashwantrao Chavan Rd, Sant Tukaram Nagar, Pimpri Colony, Pimpri-Chinchwad, Maharashtra 411018</span> · <span id="adminPhone"></span> · <a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a> · <a href="refund-policy.html">Returns &amp; refunds</a> · <a href="shipping-policy.html">Shipping</a> · <a href="warranty-policy.html">Warranty</a></small></footer>
 <script src="js/business.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
+$('adminPhone').textContent = BUSINESS.phone;
 const listOf = (data) => Array.isArray(data) ? data : (data && Array.isArray(data.items) ? data.items : []);
 let bannerImageUrl = '';
 let selectedImagePreviewUrl = '';
@@ -155,6 +170,10 @@ let editingProductId = '';
 let currentImageCount = 0;
 let productPhotoPreviews = [];
 let leadPage = 1;
+let orderPage = 1;
+let orderPages = 1;
+let needsAttention = false;
+const orderLimit = 25;
 let currentAdminRole = '';
 const showError = (el, message) => { el.textContent = message; el.classList.add('error'); };
 const clearStatus = (el) => { el.textContent = ''; el.classList.remove('error'); };
@@ -176,6 +195,136 @@ function showLoginPanel(message = '') {
   $('logout').hidden = true;
   if (message) showError($('loginStatus'), message);
   location.hash = 'loginPanel';
+}
+let couponEditId = '';
+function installCouponView() {
+  if (document.querySelector('[data-panel="coupons"]')) return;
+  const link = document.createElement('a');
+  link.href = '#coupons';
+  link.dataset.view = 'coupons';
+  link.dataset.ownerOnly = '';
+  link.innerHTML = '<span class="nav-icon">％</span>Coupons';
+  link.addEventListener('click', (event) => { event.preventDefault(); switchAdminView('coupons'); });
+  const nav = document.querySelector('.sidebar nav');
+  nav.insertBefore(link, document.querySelector('[data-view="staff"]'));
+
+  const view = document.createElement('div');
+  view.className = 'admin-view';
+  view.dataset.panel = 'coupons';
+  view.innerHTML = `<section class="panel"><h2>Coupons</h2><p class="hint">Create and manage discount codes. Usage is reserved with the order and released when an unpaid reservation expires or is cancelled.</p><form class="product-form" id="couponFormAdmin"><div class="field"><label for="couponAdminCode">Code</label><input id="couponAdminCode" required minlength="2" maxlength="40" pattern="[A-Za-z0-9_-]+"></div><div class="field"><label for="couponAdminType">Discount type</label><select id="couponAdminType"><option value="percent">Percent</option><option value="flat">Flat amount (₹)</option></select></div><div class="field"><label for="couponAdminValue">Value</label><input id="couponAdminValue" type="number" min="0.01" step="0.01" required></div><div class="field"><label for="couponAdminMinOrder">Minimum order subtotal (₹)</label><input id="couponAdminMinOrder" type="number" min="0" step="0.01" value="0"></div><div class="field"><label for="couponAdminMaxDiscount">Maximum discount (₹, optional)</label><input id="couponAdminMaxDiscount" type="number" min="0" step="0.01"></div><div class="field"><label for="couponAdminFrom">Valid from</label><input id="couponAdminFrom" type="datetime-local"></div><div class="field"><label for="couponAdminTo">Valid until (optional)</label><input id="couponAdminTo" type="datetime-local"></div><div class="field"><label for="couponAdminUsageLimit">Total usage limit (optional)</label><input id="couponAdminUsageLimit" type="number" min="1" step="1"></div><div class="field"><label for="couponAdminPerUserLimit">Per-customer usage limit (optional)</label><input id="couponAdminPerUserLimit" type="number" min="1" step="1"></div><div class="field"><label style="font-weight:500"><input id="couponAdminActive" type="checkbox" checked> Active</label></div><div class="actions wide"><button class="btn" type="submit" id="couponAdminSave">Create coupon</button><button class="btn line" type="button" id="couponAdminCancel" hidden>Cancel edit</button><p class="status" id="couponAdminStatus" role="status"></p></div></form><div class="admin-list" id="couponList"><p class="hint">Loading coupons...</p></div></section>`;
+  const productsView = $('productsPanel').closest('.admin-view');
+  productsView.parentElement.insertBefore(view, productsView);
+  view.querySelector('#couponFormAdmin').addEventListener('submit', saveCoupon);
+  view.querySelector('#couponAdminCancel').addEventListener('click', resetCouponForm);
+}
+function resetCouponForm() {
+  couponEditId = '';
+  $('couponFormAdmin').reset();
+  $('couponAdminActive').checked = true;
+  $('couponAdminMinOrder').value = '0';
+  $('couponAdminSave').textContent = 'Create coupon';
+  $('couponAdminCancel').hidden = true;
+  clearStatus($('couponAdminStatus'));
+}
+function localDateValue(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}
+async function saveCoupon(event) {
+  event.preventDefault();
+  const status = $('couponAdminStatus');
+  clearStatus(status);
+  const value = Number($('couponAdminValue').value);
+  if ($('couponAdminType').value === 'percent' && value > 100) {
+    showError(status, 'Percentage coupon value cannot exceed 100.');
+    return;
+  }
+  const from = $('couponAdminFrom').value;
+  const to = $('couponAdminTo').value;
+  const payload = {
+    code: $('couponAdminCode').value.trim().toUpperCase(),
+    type: $('couponAdminType').value,
+    value,
+    minOrder: Number($('couponAdminMinOrder').value || 0),
+    maxDiscount: $('couponAdminMaxDiscount').value === '' ? null : Number($('couponAdminMaxDiscount').value),
+    validFrom: from ? new Date(from).toISOString() : new Date().toISOString(),
+    validTo: to ? new Date(to).toISOString() : null,
+    usageLimit: $('couponAdminUsageLimit').value === '' ? null : Number($('couponAdminUsageLimit').value),
+    perUserLimit: $('couponAdminPerUserLimit').value === '' ? null : Number($('couponAdminPerUserLimit').value),
+    active: $('couponAdminActive').checked,
+  };
+  try {
+    await request(couponEditId ? `/api/orders/admin/coupons/${encodeURIComponent(couponEditId)}` : '/api/orders/admin/coupons', {
+      method: couponEditId ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const successMessage = couponEditId ? 'Coupon updated.' : 'Coupon created.';
+    resetCouponForm();
+    status.textContent = successMessage;
+    await loadCoupons();
+  } catch (error) { showError(status, error.message); }
+}
+async function loadCoupons() {
+  const container = $('couponList');
+  if (!container) return;
+  try {
+    const data = await request('/api/orders/admin/coupons');
+    const rows = listOf(data).map((coupon) => {
+      const row = document.createElement('article');
+      row.className = 'admin-product';
+      const details = document.createElement('div');
+      const heading = document.createElement('strong');
+      heading.textContent = `${coupon.code} · ${coupon.type === 'percent' ? `${coupon.value}%` : `₹${coupon.value}`}`;
+      const meta = document.createElement('p');
+      meta.className = 'hint';
+      meta.textContent = `Used ${coupon.usedCount || 0}${coupon.usageLimit == null ? '' : ` / ${coupon.usageLimit}`} · Minimum ₹${coupon.minOrder || 0} · ${coupon.active ? 'Active' : 'Disabled'}`;
+      details.append(heading, meta);
+      const controls = document.createElement('div');
+      controls.className = 'admin-product-actions';
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.textContent = 'Edit';
+      edit.addEventListener('click', () => {
+        couponEditId = coupon._id;
+        $('couponAdminCode').value = coupon.code;
+        $('couponAdminType').value = coupon.type;
+        $('couponAdminValue').value = coupon.value;
+        $('couponAdminMinOrder').value = coupon.minOrder || 0;
+        $('couponAdminMaxDiscount').value = coupon.maxDiscount ?? '';
+        $('couponAdminFrom').value = localDateValue(coupon.validFrom);
+        $('couponAdminTo').value = localDateValue(coupon.validTo);
+        $('couponAdminUsageLimit').value = coupon.usageLimit ?? '';
+        $('couponAdminPerUserLimit').value = coupon.perUserLimit ?? '';
+        $('couponAdminActive').checked = coupon.active;
+        $('couponAdminSave').textContent = 'Save coupon';
+        $('couponAdminCancel').hidden = false;
+        clearStatus($('couponAdminStatus'));
+        $('couponFormAdmin').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.textContent = coupon.active ? 'Disable' : 'Enable';
+      toggle.addEventListener('click', async () => {
+        try {
+          await request(`/api/orders/admin/coupons/${encodeURIComponent(coupon._id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ active: !coupon.active }),
+          });
+          await loadCoupons();
+        } catch (error) { showError($('couponAdminStatus'), error.message); }
+      });
+      controls.append(edit, toggle);
+      row.append(details, controls);
+      return row;
+    });
+    container.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No coupons created yet.' })]));
+  } catch (error) {
+    container.replaceChildren(Object.assign(document.createElement('p'), { className: 'status error', textContent: error.message }));
+  }
 }
 function setPreview(banner) {
   bannerImageUrl = banner.imageUrl || '';
@@ -236,19 +385,39 @@ async function loadShippingSettings() {
   $('returnShippingCharge').value = settings.returnShippingCharge ?? '';
   $('refundOriginalDelivery').checked = settings.refundOriginalDelivery === true;
   $('refundProcessingDays').value = settings.refundProcessingDays ?? '';
+  $('gstCalculationEnabled').checked = settings.gstCalculationEnabled === true;
+  $('sellerLegalName').value = settings.sellerLegalName || '';
+  $('sellerAddress').value = settings.sellerAddress || '';
+  $('sellerState').value = settings.sellerState || 'Maharashtra';
+  $('placeOfSupplyState').value = settings.placeOfSupplyState || 'Maharashtra';
   $('gstin').value = settings.gstin || '';
   $('gstRate').value = settings.gstRate ?? '';
+  $('shippingGstRate').value = settings.shippingGstRate ?? '';
   updateShippingPreview();
 }
-async function loadOrders() {
+function orderQueryParams(includePage = true) {
   const params = new URLSearchParams();
   if ($('orderSearch').value.trim()) params.set('q', $('orderSearch').value.trim());
   if ($('orderStatusFilter').value) params.set('status', $('orderStatusFilter').value);
   if ($('orderFrom').value) params.set('from', new Date($('orderFrom').value + 'T00:00:00').toISOString());
   if ($('orderTo').value) params.set('to', new Date($('orderTo').value + 'T23:59:59.999').toISOString());
+  if (needsAttention) params.set('attention', '1');
+  if (includePage) {
+    params.set('page', String(orderPage));
+    params.set('limit', String(orderLimit));
+  }
+  return params;
+}
+async function loadOrders() {
   const container = $('adminOrders');
   try {
-    const orders = listOf(await request('/api/orders/admin?' + params));
+    const result = await request('/api/orders/admin?' + orderQueryParams().toString());
+    const orders = listOf(result);
+    orderPage = Number(result.page || 1);
+    orderPages = Number(result.pages || 1);
+    $('orderPageInfo').textContent = `Page ${orderPage} of ${orderPages} · ${Number(result.total || 0)} orders`;
+    $('orderPrev').disabled = orderPage <= 1;
+    $('orderNext').disabled = orderPage >= orderPages;
     if (!orders.length) { container.replaceChildren(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No orders match these filters.' })); return; }
     container.replaceChildren(...orders.map((order) => {
       const row = document.createElement('article'); row.className = 'order-row';
@@ -290,6 +459,29 @@ async function loadOrders() {
       }
       sections.append(customer, address, products, totals, payment); summary.append(heading, sections); row.append(summary);
       const actions = document.createElement('div'); actions.className = 'order-actions';
+      if (order.customer?.whatsappOptIn) {
+        let phoneDigits = String(order.customer.phone || '').replace(/\D/g, '');
+        if (phoneDigits.length === 12 && phoneDigits.startsWith('91')) phoneDigits = phoneDigits.slice(2);
+        else if (phoneDigits.length === 11 && phoneDigits.startsWith('0')) phoneDigits = phoneDigits.slice(1);
+        if (/^[6-9]\d{9}$/.test(phoneDigits)) {
+          const whatsapp = document.createElement('a');
+          const tracking = order.trackingUrl || [order.courierName, order.trackingNumber].filter(Boolean).join(' · ') || 'Not available yet';
+          const message = `Order ${order.orderNumber} update: status ${order.status}. Tracking: ${tracking}.`;
+          whatsapp.className = 'btn line';
+          whatsapp.href = `https://wa.me/91${phoneDigits}?text=${encodeURIComponent(message)}`;
+          whatsapp.target = '_blank';
+          whatsapp.rel = 'noopener noreferrer';
+          whatsapp.textContent = 'Message on WhatsApp';
+          actions.append(whatsapp);
+        }
+      }
+      if (order.taxSnapshot?.gstCalculationEnabled && ['paid', 'processing', 'shipped', 'out_for_delivery', 'delivered'].includes(order.status)) {
+        const invoice = document.createElement('a');
+        invoice.className = 'btn line';
+        invoice.href = '/api/orders/admin/' + encodeURIComponent(order._id) + '/invoice';
+        invoice.textContent = 'Download invoice';
+        actions.append(invoice);
+      }
       const update = async (status, extra = {}) => { await request('/api/orders/admin/' + encodeURIComponent(order._id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, ...extra }) }); await loadOrders(); };
       const button = (label, action) => { const el = document.createElement('button'); el.type = 'button'; el.className = 'btn line'; el.textContent = label; el.addEventListener('click', () => action().catch((error) => alert(error.message))); actions.append(el); };
       if (order.status === 'paid') {
@@ -351,6 +543,22 @@ async function loadOrders() {
       return row;
     }));
   } catch (error) { container.replaceChildren(Object.assign(document.createElement('p'), { className: 'status error', textContent: error.message })); }
+}
+async function downloadOrdersCsv() {
+  try {
+    const response = await fetch('/api/orders/admin/export?' + orderQueryParams(false).toString(), { cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) {
+      let detail = {};
+      try { detail = await response.json(); } catch (_) {}
+      throw new Error(detail.message || 'Could not export orders.');
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'orders.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { alert(error.message); }
 }
 function renderReturnActions(item, container) {
   container.replaceChildren();
@@ -666,12 +874,84 @@ async function loadLeads() {
   }
 }
 
+async function loadStaff() {
+  const container = $('staffList');
+  try {
+    const data = await request('/api/auth/staff');
+    const rows = listOf(data).map((staff) => {
+      const row = document.createElement('article');
+      row.className = 'admin-product';
+      const details = document.createElement('div');
+      const heading = document.createElement('strong');
+      heading.textContent = `${staff.name} · ${staff.email}`;
+      const meta = document.createElement('p');
+      meta.className = 'hint';
+      meta.textContent = `${staff.role} · ${staff.active ? 'Active' : 'Inactive'}`;
+      details.append(heading, meta);
+
+      const controls = document.createElement('div');
+      controls.className = 'admin-product-actions';
+      const role = document.createElement('select');
+      for (const [value, label] of [['owner', 'Owner'], ['manager', 'Manager'], ['sales', 'Sales'], ['inventory', 'Inventory']]) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        option.selected = value === staff.role;
+        role.append(option);
+      }
+      const saveRole = document.createElement('button');
+      saveRole.type = 'button';
+      saveRole.textContent = 'Save role';
+      saveRole.addEventListener('click', async () => {
+        try { await request(`/api/auth/staff/${encodeURIComponent(staff.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: role.value }) }); await loadStaff(); }
+        catch (error) { showError($('staffStatus'), error.message); }
+      });
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.textContent = staff.active ? 'Deactivate' : 'Reactivate';
+      toggle.addEventListener('click', async () => {
+        if (staff.active && !window.confirm(`Deactivate ${staff.name}?`)) return;
+        try { await request(`/api/auth/staff/${encodeURIComponent(staff.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active: !staff.active }) }); await loadStaff(); }
+        catch (error) { showError($('staffStatus'), error.message); }
+      });
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.textContent = 'Reset password';
+      reset.addEventListener('click', async () => {
+        const temporaryPassword = window.prompt(`Enter a temporary password for ${staff.name} (at least 10 characters):`);
+        if (temporaryPassword === null) return;
+        if (temporaryPassword.length < 10) { showError($('staffStatus'), 'Temporary password must be at least 10 characters.'); return; }
+        try { await request(`/api/auth/staff/${encodeURIComponent(staff.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ temporaryPassword }) }); $('staffStatus').textContent = 'Password reset. Existing sessions were revoked.'; await loadStaff(); }
+        catch (error) { showError($('staffStatus'), error.message); }
+      });
+      const revoke = document.createElement('button');
+      revoke.type = 'button';
+      revoke.textContent = 'Log out everywhere';
+      revoke.addEventListener('click', async () => {
+        try { await request(`/api/auth/staff/${encodeURIComponent(staff.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ logoutEverywhere: true }) }); $('staffStatus').textContent = 'All sessions revoked.'; }
+        catch (error) { showError($('staffStatus'), error.message); }
+      });
+      controls.append(role, saveRole, toggle, reset, revoke);
+      row.append(details, controls);
+      return row;
+    });
+    container.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No staff accounts found.' })]));
+  } catch (error) {
+    container.replaceChildren(Object.assign(document.createElement('p'), { className: 'status error', textContent: error.message }));
+  }
+}
+
 async function openEditor(user) {
   if (!['owner', 'manager', 'inventory', 'sales'].includes(user.role)) throw new Error('Owner, manager, inventory, or sales access is required.');
   currentAdminRole = user.role;
   $('loginPanel').style.display = 'none'; $('dashboard').style.display = 'block'; $('productsPanel').style.display = 'block'; $('logout').hidden = false;
   const owner = ['owner', 'manager'].includes(user.role);
   const sales = user.role === 'sales';
+  if (owner) {
+    installCouponView();
+    document.querySelector('[data-view="coupons"]').hidden = false;
+  }
+  document.querySelector('[data-view="staff"]').hidden = user.role !== 'owner';
   document.querySelectorAll('[data-owner-only]').forEach(link => { link.hidden = !owner; });
   document.querySelectorAll('[data-leads-only]').forEach(link => { link.hidden = !owner && !sales; });
   document.querySelectorAll('[data-sales-hide]').forEach(link => { link.hidden = sales; });
@@ -685,14 +965,16 @@ async function openEditor(user) {
   if (owner || user.role === 'inventory') await loadProducts();
   if (owner) {
     $('editor').style.display = 'block';
-    await Promise.allSettled([loadBanner(), loadSocialContent(), loadShippingSettings(), loadOrders(), loadReturns(), loadLeads(), loadLeadBadge()]);
+    await Promise.allSettled([loadBanner(), loadSocialContent(), loadShippingSettings(), loadOrders(), loadReturns(), loadLeads(), loadLeadBadge(), loadCoupons(), ...(user.role === 'owner' ? [loadStaff()] : [])]);
   } else {
     $('editor').style.display = 'none';
     if (sales) await Promise.allSettled([loadLeads(), loadLeadBadge()]);
   }
 }
-const adminViewTitles = { banners: 'Banners', stories: 'Reviews & Reels', products: 'Products', shipping: 'Shipping settings', orders: 'Orders', leads: 'Customer leads', returns: 'Return requests' };
+const adminViewTitles = { banners: 'Banners', stories: 'Reviews & Reels', products: 'Products', shipping: 'Shipping settings', orders: 'Orders', leads: 'Customer leads', returns: 'Return requests', coupons: 'Coupons', staff: 'Staff', security: 'My security' };
 function switchAdminView(name) {
+  if (name === 'staff' && currentAdminRole !== 'owner') name = 'security';
+  if (name === 'coupons' && !['owner', 'manager'].includes(currentAdminRole)) name = 'products';
   document.querySelectorAll('.admin-view').forEach(view => view.classList.toggle('active', view.dataset.panel === name));
   document.querySelectorAll('.sidebar nav a').forEach(link => link.classList.toggle('active', link.dataset.view === name));
   $('viewTitle').textContent = adminViewTitles[name] || 'Store administration';
@@ -706,6 +988,47 @@ $('loginForm').addEventListener('submit', async (event) => {
     await openEditor(user);
   } catch (error) { showError(status, error.message); }
 });
+$('staffForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  clearStatus($('staffStatus'));
+  try {
+    await request('/api/auth/staff', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: $('staffName').value.trim(),
+        email: $('staffEmail').value.trim(),
+        role: $('staffRole').value,
+        temporaryPassword: $('staffPassword').value,
+      }),
+    });
+    $('staffForm').reset();
+    $('staffStatus').textContent = 'Staff account created.';
+    await loadStaff();
+  } catch (error) { showError($('staffStatus'), error.message); }
+});
+$('staffPasswordForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = $('staffPasswordStatus');
+  clearStatus(status);
+  if ($('staffNewPassword').value !== $('staffConfirmPassword').value) {
+    showError(status, 'New passwords do not match.');
+    return;
+  }
+  try {
+    const result = await request('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword: $('staffCurrentPassword').value, newPassword: $('staffNewPassword').value }),
+    });
+    $('staffPasswordForm').reset();
+    status.textContent = result.message || 'Password changed.';
+  } catch (error) { showError(status, error.message); }
+});
+$('logoutEverywhere').addEventListener('click', async () => {
+  try { await request('/api/auth/logout-everywhere', { method: 'POST' }); location.reload(); }
+  catch (error) { showError($('staffPasswordStatus'), error.message); }
+});
 $('shippingForm').addEventListener('input', updateShippingPreview);
 $('shippingForm').addEventListener('submit', async (event) => {
   event.preventDefault(); const status = $('shippingStatus'); clearStatus(status);
@@ -716,7 +1039,13 @@ $('shippingForm').addEventListener('submit', async (event) => {
     returnPolicyText: $('returnPolicyText').value.trim(),
     returnAddress: $('returnAddress').value.trim(),
     gstin: $('gstin').value.trim(),
+    sellerLegalName: $('sellerLegalName').value.trim(),
+    sellerAddress: $('sellerAddress').value.trim(),
+    sellerState: $('sellerState').value.trim() || 'Maharashtra',
+    placeOfSupplyState: $('placeOfSupplyState').value.trim() || 'Maharashtra',
     gstRate: $('gstRate').value === '' ? null : Number($('gstRate').value),
+    shippingGstRate: $('shippingGstRate').value === '' ? null : Number($('shippingGstRate').value),
+    gstCalculationEnabled: $('gstCalculationEnabled').checked,
     returnsEnabled: $('returnsEnabled').checked,
     returnWindowDays: $('returnWindowDays').value === '' ? null : Number($('returnWindowDays').value),
     eligibleReasons: ['not_as_described', 'defective_or_not_working', 'damaged_in_transit', 'wrong_item'],
@@ -728,7 +1057,17 @@ $('shippingForm').addEventListener('submit', async (event) => {
   try { await request('/api/orders/shipping', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); status.textContent = 'Shipping settings saved.'; updateShippingPreview(); }
   catch (error) { showError(status, error.message); }
 });
-$('orderFilters').addEventListener('submit', (event) => { event.preventDefault(); loadOrders(); });
+$('orderFilters').addEventListener('submit', (event) => { event.preventDefault(); orderPage = 1; loadOrders(); });
+$('orderPrev').addEventListener('click', () => { if (orderPage > 1) { orderPage--; loadOrders(); } });
+$('orderNext').addEventListener('click', () => { if (orderPage < orderPages) { orderPage++; loadOrders(); } });
+$('needsAttention').addEventListener('click', () => {
+  needsAttention = !needsAttention;
+  $('needsAttention').setAttribute('aria-pressed', String(needsAttention));
+  $('needsAttention').textContent = needsAttention ? 'Needs attention: on' : 'Needs attention';
+  orderPage = 1;
+  loadOrders();
+});
+$('exportOrders').addEventListener('click', downloadOrdersCsv);
 $('leadFilters').addEventListener('submit', (event) => { event.preventDefault(); leadPage = 1; loadLeads(); });
 $('leadStatusFilter').addEventListener('change', () => { leadPage = 1; loadLeads(); });
 $('leadPrev').addEventListener('click', () => { if (leadPage > 1) { leadPage--; loadLeads(); } });
@@ -791,7 +1130,7 @@ function editProduct(product) {
   $('photoHelp').textContent = `Already saved: ${currentImageCount} photo(s). Add photos to reach at least 5 total (maximum 8).`;
   const values = {
     pName: product.name, pBrand: product.brand, pSection: product.section || 'laptop', pCategory: product.category || 'laptop',
-    pSubcategory: product.subcategory || '', pType: product.type, pSku: product.sku, pHsn: product.hsnCode || '', pPrice: product.price, pOriginalPrice: product.originalPrice ?? '',
+    pSubcategory: product.subcategory || '', pType: product.type, pSku: product.sku, pHsn: product.hsnCode || '', pGstRate: product.gstRate ?? '', pPrice: product.price, pOriginalPrice: product.originalPrice ?? '',
     pStock: product.stock, pWarranty: product.warrantyMonths, pCpu: product.specs?.cpu || '', pRam: product.specs?.ram || '',
     pStorage: product.specs?.storage || '', pGpu: product.specs?.gpu || '', pScreen: product.specs?.screen || '', pOs: product.specs?.os || '',
     pGrade: product.refurbished?.grade || '', pBattery: product.refurbished?.batteryHealth ?? '', pCosmetic: product.refurbished?.cosmeticNotes || '',
@@ -808,7 +1147,7 @@ function editProduct(product) {
 async function loadProducts() {
   const container = $('adminProducts');
   try {
-    const items = listOf(await request('/api/products?status=active'));
+    const items = listOf(await request('/api/products?status=active&limit=60'));
     if (!items.length) { container.replaceChildren(Object.assign(document.createElement('p'), { className: 'hint', textContent: 'Abhi koi active product nahi hai.' })); return; }
     container.replaceChildren(...items.map((product) => {
       const row = document.createElement('div'); row.className = 'admin-product';
@@ -913,6 +1252,7 @@ $('productForm').addEventListener('submit', async (event) => {
   const payload = {
     name: $('pName').value.trim(), brand: $('pBrand').value.trim(), section: $('pSection').value, category: $('pCategory').value,
     subcategory: $('pSubcategory').value.trim().toLowerCase(), type: $('pType').value, sku: $('pSku').value.trim(), hsnCode: $('pHsn').value.trim(),
+    gstRate: $('pGstRate').value === '' ? null : Number($('pGstRate').value),
     price: Number($('pPrice').value), originalPrice: $('pOriginalPrice').value === '' ? null : Number($('pOriginalPrice').value), stock: Number($('pStock').value || 0), warrantyMonths: Number($('pWarranty').value || 0),
     storageGb: (() => { const match = $('pStorage').value.match(/([\d.]+)\s*(tb|gb)/i); return match ? Math.round(Number(match[1]) * (/tb/i.test(match[2]) ? 1024 : 1)) : null; })(),
     specs: { cpu: $('pCpu').value.trim(), ram: $('pRam').value.trim(), storage: $('pStorage').value.trim(), gpu: $('pGpu').value.trim(), screen: $('pScreen').value.trim(), os: $('pOs').value.trim() },
@@ -941,7 +1281,7 @@ $('productForm').addEventListener('submit', async (event) => {
   } catch (error) { showError(status, productSaved ? `Product details saved, but photo upload failed: ${error.message}. You can retry the photo upload.` : error.message); await loadProducts(); }
   finally { button.disabled = false; }
 });
-$('logout').addEventListener('click', async () => { await request('/api/auth/logout', { method: 'POST' }); location.reload(); });
+$('logout').addEventListener('click', async () => { try { await request('/api/auth/logout', { method: 'POST' }); location.reload(); } catch (error) { showError($('loginStatus'), error.message); } });
 (async () => {
   try { await openEditor(await request('/api/auth/me')); }
   catch (error) {

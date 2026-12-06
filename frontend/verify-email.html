@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verify your email | Vansh Computer</title>
+  <link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+  <div id="hdr"></div>
+  <main class="wrap account-wrap">
+    <section class="account-box" id="verification" aria-live="polite">
+      <h1>Verifying your email…</h1>
+    </section>
+  </main>
+  <div id="ftr"></div>
+  <script src="js/business.js"></script>
+  <script src="js/common.js"></script>
+  <script>
+    renderChrome();
+    const root = document.getElementById('verification');
+    const token = new URLSearchParams(location.search).get('token') || '';
+    if (!token) {
+      root.replaceChildren(h('h1', {}, 'Verification link is missing'), h('p', {}, 'Request a new verification email from your account page.'));
+    } else {
+      api('/api/customer/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      }).then(() => {
+        root.replaceChildren(h('h1', {}, 'Email verified'), h('p', {}, 'Your email address has been verified.'), h('a', { href: 'account.html' }, 'Return to your account'));
+      }).catch((error) => {
+        root.replaceChildren(h('h1', {}, 'Could not verify email'), h('p', {}, error.message || 'This link may have expired. Request a new one from your account page.'), h('a', { href: 'account.html' }, 'Return to your account'));
+      });
+    }
+  </script>
+</body>
+</html>

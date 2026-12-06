@@ -12,6 +12,13 @@ const orderItemSchema = new mongoose.Schema({
   unitPrice: { type: Number, required: true, min: 0 },
   originalPrice: { type: Number, min: 1, default: null },
   lineTotal: { type: Number, required: true, min: 0 },
+  discountAmount: { type: Number, default: 0, min: 0 },
+  gstRate: { type: Number, min: 0, max: 100, default: null },
+  taxableValue: { type: Number, min: 0, default: null },
+  taxAmount: { type: Number, min: 0, default: null },
+  cgst: { type: Number, min: 0, default: null },
+  sgst: { type: Number, min: 0, default: null },
+  igst: { type: Number, min: 0, default: null },
   imageUrl: { type: String, default: '' },
 }, { _id: false });
 
@@ -39,18 +46,23 @@ const orderSchema = new mongoose.Schema({
     phone: { type: String, required: true, index: true },
     email: { type: String, default: '' },
     gstin: { type: String, default: '' },
+    whatsappOptIn: { type: Boolean, default: false },
   },
   customerAccount: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
   address: { type: addressSchema, required: true },
   items: { type: [orderItemSchema], required: true },
   subtotal: { type: Number, required: true, min: 0 },
   discount: { type: Number, required: true, default: 0, min: 0 },
+  couponSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
   shippingCharge: { type: Number, required: true, min: 0 },
   shippingRuleSnapshot: { type: mongoose.Schema.Types.Mixed, default: {} },
   total: { type: Number, required: true, min: 0 },
   currency: { type: String, default: 'INR' },
-  taxStatus: { type: String, enum: ['not_configured', 'not_applicable'], default: 'not_configured' },
+  taxStatus: { type: String, enum: ['not_configured', 'configured', 'not_applicable'], default: 'not_configured' },
   taxSnapshot: { type: mongoose.Schema.Types.Mixed, default: {} },
+  invoiceNumber: { type: String, default: '', index: true },
+  invoiceDate: { type: Date, default: null },
+  paidAt: { type: Date, default: null },
   termsAccepted: { type: Boolean, required: true, default: false },
   termsAcceptedAt: { type: Date, default: null },
   policyVersion: { type: String, default: '' },
@@ -77,5 +89,12 @@ const orderSchema = new mongoose.Schema({
   deliveryOtpVerifiedAt: { type: Date, default: null },
   statusHistory: { type: [auditSchema], default: [] },
 }, { timestamps: true, versionKey: false });
+
+orderSchema.index({ 'customer.name': 1 });
+orderSchema.index({ 'customer.email': 1 });
+orderSchema.index({ razorpayPaymentId: 1 });
+orderSchema.index({ trackingNumber: 1 });
+orderSchema.index({ status: 1, createdAt: -1 });
+orderSchema.index({ customerAccount: 1, 'couponSnapshot.couponId': 1, status: 1 });
 
 module.exports = mongoose.model('Order', orderSchema);

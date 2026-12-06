@@ -16,6 +16,7 @@ const productSchema = new mongoose.Schema({
   type: { type: String, enum: ['new', 'refurbished'], required: true, index: true },
   sku: { type: String, required: true, unique: true, trim: true },
   hsnCode: { type: String, trim: true, maxlength: 8, default: '' },
+  gstRate: { type: Number, min: 0, max: 100, default: null },
   specs: {
     cpu: { type: String, default: '' },
     ram: { type: String, default: '' },
@@ -54,5 +55,7 @@ productSchema.pre('validate', function () {
 productSchema.pre('save', function () {
   if (this.stock <= 0 && this.status === 'active') this.status = 'sold';
 });
+
+productSchema.index({ status: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Product', productSchema);

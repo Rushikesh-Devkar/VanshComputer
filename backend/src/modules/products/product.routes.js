@@ -1,13 +1,13 @@
 ﻿const router = require('express').Router();
-const { requireAuth, requireRole } = require('../../middleware/auth');
+const { requireAuth, requireRole, optionalAuth } = require('../../middleware/auth');
 const upload = require('../../middleware/upload');
 const c = require('./product.controller');
 const img = require('./product.images');
 
 const canManage = [requireAuth, requireRole('owner', 'manager', 'inventory')];
 
-router.get('/', c.list);
-router.get('/:slug', c.getOne);
+router.get('/', optionalAuth, c.list);
+router.get('/:slug', optionalAuth, c.getOne);
 router.post('/', canManage, c.create);
 
 router.post('/:id/images', canManage, upload.array('images', 8), img.add);

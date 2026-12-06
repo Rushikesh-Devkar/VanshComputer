@@ -82,10 +82,10 @@ function render(p) {
     h('div', { class: 'review-layout' },
       h('div', { class: 'review-panel' },
         h('button', { class: 'btn review-cta', id: 'reviewToggle', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'reviewForm' }, 'Write a review'),
+        h('p', { class: 'review-note', id: 'reviewAuthNotice' }, 'Sign in to write a review: ', h('a', { href: 'account.html?return=' + encodeURIComponent(location.pathname + location.search) }, 'Sign in')),
         h('form', { class: 'review-form', id: 'reviewForm', enctype: 'multipart/form-data', hidden: true },
         h('b', {}, 'Write a review'),
         h('p', { class: 'review-note' }, 'Reviews are checked before they appear.'),
-        h('label', {}, 'Your name', h('input', { name: 'customerName', maxlength: '80', required: true, autocomplete: 'name' })),
         h('label', {}, 'Your rating', h('select', { name: 'rating', required: true }, [h('option', { value: '' }, 'Choose a rating'), ...[1,2,3,4,5].map((value) => h('option', { value }, `${value} star${value === 1 ? '' : 's'}`))])),
         h('label', {}, 'Your review', h('textarea', { name: 'text', maxlength: '1200', required: true, placeholder: 'What did you think about this product?' })),
         h('label', {}, 'Photos (optional, up to 3)', h('input', { name: 'images', type: 'file', accept: 'image/jpeg,image/png,image/webp', multiple: true })),
@@ -100,6 +100,7 @@ function render(p) {
       h('div', {},
         h('div', {}, p.type === 'refurbished' ? [r && r.grade ? h('span', { class: 'badge' }, 'Grade ' + r.grade) : null, r && r.batteryHealth != null ? h('span', { class: 'badge red' }, 'Battery health ' + r.batteryHealth + '%') : null, h('span', { class: 'badge red' }, 'Refurbished')] : h('span', { class: 'badge' }, 'New')),
         h('h1', { style: 'margin-top:12px' }, p.name),
+        p.ratingSummary && p.ratingSummary.count ? h('p', { class: 'muted product-rating-summary' }, `★ ${Number(p.ratingSummary.average).toFixed(1)} out of 5 · ${p.ratingSummary.count} review${p.ratingSummary.count === 1 ? '' : 's'}`) : h('p', { class: 'muted product-rating-summary' }, 'No approved reviews yet'),
         h('p', { class: 'muted' }, [p.specs && p.specs.cpu, p.specs && p.specs.ram, p.specs && p.specs.storage].filter(Boolean).join(' · ') + (p.sku ? ' · SKU: ' + p.sku : '')),
         h('div', { class: 'price-container', style: 'margin:12px 0 4px' }, h('p', { class: 'price', style: 'font-size:32px;margin:0' }, sold ? 'Sold out' : rupee(p.price)), !sold && Number(p.originalPrice) > Number(p.price) ? [h('del', { class: 'original-price' }, rupee(p.originalPrice)), h('span', { class: 'badge discount' }, Math.round((Number(p.originalPrice) - Number(p.price)) / Number(p.originalPrice) * 100) + '% OFF')] : null),
         h('p', { class: 'muted' }, sold ? 'Ye laptop bik chuka hai.' : (p.type === 'refurbished' ? 'Sirf 1 piece available · ' : '') + p.warrantyMonths + ' months warranty · Online payment'),
@@ -121,14 +122,38 @@ function render(p) {
 
   const reviewForm = document.getElementById('reviewForm');
   const reviewToggle = document.getElementById('reviewToggle');
+  let reviewAccount = null;
+  let ownReview = null;
   const setReviewFormOpen = (open) => {
+    if (open && !reviewAccount) {
+      const notice = document.getElementById('reviewAuthNotice');
+      notice.hidden = false;
+      return;
+    }
     reviewForm.hidden = !open;
     reviewToggle.setAttribute('aria-expanded', String(open));
-    reviewToggle.textContent = open ? 'Close review form' : 'Write a review';
-    if (open) reviewForm.elements.customerName.focus();
+    reviewToggle.textContent = open ? 'Close review form' : (ownReview ? 'Edit your review' : 'Write a review');
+    if (open) reviewForm.elements.rating.focus();
   };
   reviewToggle.addEventListener('click', () => setReviewFormOpen(reviewForm.hidden));
-  loadProductReviews(p._id, () => setReviewFormOpen(true));
+  Promise.all([
+    api('/api/customer/me').then((user) => { reviewAccount = user; }).catch(() => {}),
+    api('/api/reviews/mine?product=' + encodeURIComponent(p._id)).then((result) => {
+      ownReview = result.review;
+      if (ownReview) {
+        reviewForm.elements.rating.value = String(ownReview.rating);
+        reviewForm.elements.text.value = ownReview.text;
+        reviewToggle.textContent = 'Edit your review';
+      }
+    }).catch(() => {}),
+    loadProductReviews(p._id, () => setReviewFormOpen(true)),
+  ]).then(() => {
+    const notice = document.getElementById('reviewAuthNotice');
+    if (reviewAccount) {
+      notice.hidden = true;
+      reviewForm.querySelector('.review-note').textContent = `Signed in as ${reviewAccount.name}. Reviews are checked before they appear.`;
+    }
+  });
   reviewForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const status = document.getElementById('reviewStatus');
@@ -138,10 +163,24 @@ function render(p) {
       status.classList.add('error'); status.textContent = 'Choose up to 3 images, each 5 MB or smaller.'; return;
     }
     const button = reviewForm.querySelector('button'); button.disabled = true;
+    if (!reviewAccount) {
+      status.textContent = 'Please sign in to submit a review.';
+      status.classList.add('error');
+      button.disabled = false;
+      return;
+    }
     const data = new FormData(reviewForm); data.append('productId', p._id);
     try {
-      const response = await api('/api/reviews', { method: 'POST', body: data });
-      status.textContent = response.message; reviewForm.reset();
+      const response = await api(ownReview ? '/api/reviews/' + encodeURIComponent(ownReview._id) : '/api/reviews', {
+        method: ownReview ? 'PUT' : 'POST',
+        body: data,
+      });
+      status.textContent = response.message;
+      ownReview = { _id: response.reviewId, rating: Number(data.get('rating')), text: String(data.get('text')) };
+      reviewForm.reset();
+      reviewForm.elements.rating.value = String(ownReview.rating);
+      reviewForm.elements.text.value = ownReview.text;
+      reviewToggle.textContent = 'Edit your review';
     } catch (error) { status.classList.add('error'); status.textContent = error.message; }
     finally { button.disabled = false; }
   });
@@ -151,6 +190,7 @@ function reviewCard(review) {
   const stars = '★'.repeat(review.rating) + '☆'.repeat(5 - review.rating);
   return h('article', { class: 'review-card' },
     h('div', { class: 'review-stars', 'aria-label': `${review.rating} out of 5 stars` }, stars),
+    review.verifiedPurchase ? h('span', { class: 'badge verified-purchase' }, 'Verified purchase') : null,
     h('b', {}, review.customerName),
     h('p', {}, review.text),
     (review.images || []).length ? h('div', { class: 'review-photos' }, review.images.map((image) => h('img', { src: image.url, alt: 'Customer review photo', loading: 'lazy' }))) : null);

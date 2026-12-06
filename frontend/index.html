@@ -191,7 +191,11 @@ Honest grades.
 <script>
 renderChrome();
 document.getElementById('dirBtn').href = STORE.mapsUrl;
-document.getElementById('repairWhatsApp').href = 'https://wa.me/' + STORE.whatsapp + '?text=' + encodeURIComponent('Hi, mujhe laptop repair ya support chahiye');
+const repairWhatsApp = document.getElementById('repairWhatsApp');
+repairWhatsApp.href = /^\d{12}$/.test(BUSINESS.whatsapp)
+  ? 'https://wa.me/' + BUSINESS.whatsapp + '?text=' + encodeURIComponent('Hi, mujhe laptop repair ya support chahiye')
+  : 'contact.html';
+if (!/^\d{12}$/.test(BUSINESS.whatsapp)) repairWhatsApp.textContent = 'Contact our team';
 loadCustomerStories();
 
 const catalogMenus = [...document.querySelectorAll('.catalog-menu')];

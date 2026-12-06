@@ -3,8 +3,17 @@ const { isProd, validateProductionEnvironment } = require('./config/env');
 const connectDB = require('./config/db');
 const { expireReservations } = require('./modules/orders/order.service');
 const mailer = require('./utils/mailer');
+const { logProcessError } = require('./middleware/error');
 
 const PORT = process.env.PORT || 4000;
+
+process.on('unhandledRejection', (reason) => {
+  logProcessError('Unhandled promise rejection', reason);
+});
+process.on('uncaughtException', (error) => {
+  logProcessError('Uncaught exception', error);
+  process.exit(1);
+});
 
 const startupErrors = validateProductionEnvironment();
 if (startupErrors.length) {

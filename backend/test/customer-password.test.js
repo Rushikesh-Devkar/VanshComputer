@@ -11,6 +11,7 @@ const auth = require('../src/middleware/auth');
 const customerRoutes = require('../src/modules/auth/customer.routes');
 const authController = require('../src/modules/auth/auth.controller');
 const { normalizeEnv } = require('../src/config/env');
+const otpService = require('../src/modules/auth/otp.service');
 
 const originalEnv = {};
 for (const key of ['NODE_ENV', 'APP_BASE_URL', 'JWT_SECRET']) originalEnv[key] = process.env[key];
@@ -265,7 +266,242 @@ test('successful reset clears the token, hashes password, and sets passwordChang
   }
 });
 
-test('customer middleware rejects pre-reset sessions without affecting staff sessions', async () => {
+test('changing password rejects invalid credentials, rotates sessions, and keeps the current device signed in', async () => {
+  const originalFindById = User.findById;
+  const originalMailConfigured = mailer.isMailConfigured;
+  const originalSendMail = mailer.sendMail;
+  const user = {
+    _id: 'customer-password-change',
+    role: 'customer',
+    active: true,
+    email: 'password-change@example.test',
+    passwordHash: await bcrypt.hash('current-password-123', 4),
+    async save() {},
+  };
+  const query = {
+    select: async () => user,
+    then(resolve, reject) { return Promise.resolve(user).then(resolve, reject); },
+  };
+  User.findById = () => query;
+  mailer.isMailConfigured = () => false;
+  mailer.sendMail = async () => true;
+  const before = Math.floor(Date.now() / 1000) - 10;
+  const oldToken = jwt.sign({ sub: user._id, role: 'customer', iat: before }, process.env.JWT_SECRET);
+  const createResponse = () => ({
+    code: 200,
+    body: null,
+    cookies: {},
+    status(code) { this.code = code; return this; },
+    json(body) { this.body = body; return this; },
+    cookie(name, value, options) { this.cookies[name] = { value, options }; return this; },
+  });
+  try {
+    const wrongPassword = createResponse();
+    await customer.changePassword({ user, body: { currentPassword: 'wrong-password', newPassword: 'new-password-123' } }, wrongPassword, (error) => { throw error; });
+    assert.equal(wrongPassword.code, 400);
+    assert.equal(wrongPassword.body.message, 'Current password is incorrect.');
+
+    const unchangedPassword = createResponse();
+    await customer.changePassword({ user, body: { currentPassword: 'current-password-123', newPassword: 'current-password-123' } }, unchangedPassword, (error) => { throw error; });
+    assert.equal(unchangedPassword.code, 400);
+    assert.match(unchangedPassword.body.message, /different from your current password/i);
+
+    const changed = createResponse();
+    await customer.changePassword({ user, body: { currentPassword: 'current-password-123', newPassword: 'new-password-123' } }, changed, (error) => { throw error; });
+    assert.equal(changed.code, 200);
+    assert.ok(user.passwordChangedAt instanceof Date);
+    assert.equal(await bcrypt.compare('new-password-123', user.passwordHash), true);
+    assert.ok(changed.cookies.ctoken);
+    const freshToken = changed.cookies.ctoken.value;
+    const freshPayload = jwt.verify(freshToken, process.env.JWT_SECRET);
+    assert.ok(freshPayload.iat * 1000 > user.passwordChangedAt.getTime());
+
+    let oldStatus, oldTokenAdvanced = false;
+    await auth.requireAuth('customer')(
+      { cookies: { ctoken: oldToken } },
+      { status(code) { oldStatus = code; return this; }, json() { return this; } },
+      () => { oldTokenAdvanced = true; }
+    );
+    assert.equal(oldStatus, 401);
+    assert.equal(oldTokenAdvanced, false);
+
+    let newTokenAdvanced = false;
+    await auth.requireAuth('customer')(
+      { cookies: { ctoken: freshToken } },
+      { status(code) { return this; }, json() { return this; } },
+      () => { newTokenAdvanced = true; }
+    );
+    assert.equal(newTokenAdvanced, true);
+    await flushBackground();
+  } finally {
+    User.findById = originalFindById;
+    mailer.isMailConfigured = originalMailConfigured;
+    mailer.sendMail = originalSendMail;
+  }
+});
+
+test('saved addresses normalize phones and enforce the five-address account limit', async () => {
+  const User = require('../src/modules/auth/user.model');
+  const savedUser = { addresses: [], async save() {} };
+  const body = (index) => ({
+    label: `Home ${index}`,
+    name: 'Test Customer',
+    phone: '09876543210',
+    line1: `${index} Market Road`,
+    line2: '',
+    city: 'Pimpri',
+    district: 'Pune',
+    pinCode: '411018',
+    isDefault: index === 1,
+  });
+  const response = () => ({
+    code: 200,
+    body: null,
+    status(code) { this.code = code; return this; },
+    json(value) { this.body = value; return this; },
+  });
+
+  for (let index = 1; index <= 5; index++) {
+    const res = response();
+    await customer.createAddress({ user: savedUser, body: body(index) }, res, (error) => { throw error; });
+    assert.equal(res.code, 201);
+  }
+  assert.equal(savedUser.addresses.length, 5);
+  assert.equal(savedUser.addresses[0].phone, '+919876543210');
+  assert.equal(savedUser.addresses.filter((address) => address.isDefault).length, 1);
+
+  const res = response();
+  await customer.createAddress({ user: savedUser, body: body(6) }, res, (error) => { throw error; });
+  assert.equal(res.code, 400);
+  assert.equal(res.body.message, 'You can save up to 5 addresses.');
+  assert.equal(savedUser.addresses.length, 5);
+
+  await assert.rejects(
+    new User({
+      name: 'Test',
+      email: 'addresses@example.test',
+      passwordHash: 'hash',
+      addresses: Array.from({ length: 6 }, (_, index) => ({
+        ...body(index + 1),
+        phone: '+919876543210',
+      })),
+    }).validate(),
+    (error) => Boolean(error.errors.addresses)
+  );
+
+  const invalidPinResponse = response();
+  let validationError;
+  await customer.createAddress({ user: { addresses: [], async save() {} }, body: { ...body(1), pinCode: '110001' } }, invalidPinResponse, (error) => { validationError = error; });
+  assert.equal(validationError.name, 'ZodError');
+});
+
+test('saved address update and delete cannot access another customer account address', async () => {
+  let saves = 0;
+  const user = {
+    addresses: [{ _id: 'address-owned-by-user-one', label: 'Home', isDefault: true }],
+    async save() { saves++; },
+  };
+  const body = {
+    label: 'Updated',
+    name: 'Test Customer',
+    phone: '9876543210',
+    line1: '12 Market Road',
+    line2: '',
+    city: 'Pimpri',
+    district: 'Pune',
+    pinCode: '411018',
+    isDefault: true,
+  };
+  const response = () => ({
+    code: 200,
+    status(code) { this.code = code; return this; },
+    json(value) { this.body = value; return this; },
+  });
+
+  const updateResponse = response();
+  await customer.updateAddress({ user, params: { id: 'address-owned-by-user-two' }, body }, updateResponse, (error) => { throw error; });
+  assert.equal(updateResponse.code, 404);
+  const deleteResponse = response();
+  await customer.deleteAddress({ user, params: { id: 'address-owned-by-user-two' } }, deleteResponse, (error) => { throw error; });
+  assert.equal(deleteResponse.code, 404);
+  assert.equal(user.addresses.length, 1);
+  assert.equal(saves, 0);
+});
+
+test('register creates an unverified phone account and sends OTP and email verification', async () => {
+  const originalCreate = User.create;
+  const originalExists = User.exists;
+  const originalSendOtp = otpService.sendOtp;
+  const originalMailConfigured = mailer.isMailConfigured;
+  const originalSendMail = mailer.sendMail;
+  let created;
+  const mails = [];
+  User.create = async (value) => {
+    created = { _id: 'registered-user', ...value, async save() {} };
+    return created;
+  };
+  User.exists = async () => false;
+  otpService.sendOtp = async (purpose, target) => {
+    assert.equal(purpose, 'signup');
+    assert.equal(target, '+919876543210');
+    return true;
+  };
+  mailer.isMailConfigured = () => true;
+  mailer.sendMail = async (mail) => { mails.push(mail); return true; };
+  try {
+    const res = {
+      ...response(),
+      cookie(name, value) { this.cookieValue = { name, value }; return this; },
+    };
+    await customer.register({ body: {
+      name: 'Test User',
+      email: 'new-user@example.test',
+      phone: '09876543210',
+      password: 'strong-password-123',
+    } }, res, (error) => { throw error; });
+    await flushBackground();
+    assert.equal(res.code, 201);
+    assert.equal(created.phone, '+919876543210');
+    assert.equal(created.phoneVerifiedAt, undefined);
+    assert.equal(res.body.phoneVerified, false);
+    assert.equal(res.body.otpSent, true);
+    assert.equal(res.cookieValue.name, 'ctoken');
+    assert.equal(mails.length, 1);
+    assert.match(mails[0].text, /verify-email\.html\?token=/);
+    assert.ok(created.emailVerificationTokenHash);
+    assert.doesNotMatch(mails[0].text, new RegExp(created.emailVerificationTokenHash));
+  } finally {
+    User.create = originalCreate;
+    User.exists = originalExists;
+    otpService.sendOtp = originalSendOtp;
+    mailer.isMailConfigured = originalMailConfigured;
+    mailer.sendMail = originalSendMail;
+  }
+});
+
+test('phone verification marks only the authenticated account phone as verified', async () => {
+  const originalVerify = otpService.verifyOtp;
+  const user = { phone: '+919876543210', async save() {} };
+  otpService.verifyOtp = async (purpose, target, otp) => {
+    assert.equal(purpose, 'signup');
+    assert.equal(target, user.phone);
+    assert.equal(otp, '123456');
+  };
+  try {
+    const res = response();
+    await customer.verifyPhone({ user, body: { phone: '9876543210', otp: '123456' } }, res, (error) => { throw error; });
+    assert.equal(res.body.phoneVerified, true);
+    assert.ok(user.phoneVerifiedAt instanceof Date);
+    const mismatch = response();
+    await customer.verifyPhone({ user, body: { phone: '9876543211', otp: '123456' } }, mismatch, (error) => { throw error; });
+    assert.equal(mismatch.code, 400);
+  } finally { otpService.verifyOtp = originalVerify; }
+});
+
+test('password changes invalidate pre-change customer and staff sessions', async () => {
+  const addressRoutes = customerRoutes.stack.filter((layer) => layer.route && layer.route.path.startsWith('/addresses'));
+  assert.equal(addressRoutes.length, 4);
+  assert.ok(addressRoutes.every((layer) => layer.route.stack.length === 3));
   const originalFindById = User.findById;
   const passwordChangedAt = new Date(Date.now());
   User.findById = async (id) => id === 'staff-id'
@@ -279,8 +515,81 @@ test('customer middleware rejects pre-reset sessions without affecting staff ses
     assert.equal(customerStatus, 401);
     let staffAdvanced = false;
     await auth.requireAuth('staff')({ cookies: { token: staffToken } }, { status(code) { return this; }, json() { return this; } }, () => { staffAdvanced = true; });
-    assert.equal(staffAdvanced, true);
+    assert.equal(staffAdvanced, false);
   } finally { User.findById = originalFindById; }
+});
+
+test('staff owner guard prevents deactivating or demoting the last active owner', async () => {
+  const originalFindById = User.findById;
+  const originalCountDocuments = User.countDocuments;
+  const owner = {
+    _id: '0123456789abcdef01234567',
+    role: 'owner',
+    active: true,
+    async save() { throw new Error('last owner must not be changed'); },
+  };
+  User.findById = () => ({
+    select() { return this; },
+    then(resolve, reject) { return Promise.resolve(owner).then(resolve, reject); },
+  });
+  User.countDocuments = async () => 1;
+  try {
+    for (const body of [{ active: false }, { role: 'manager' }]) {
+      const res = response();
+      await authController.updateStaff({ params: { id: owner._id }, body }, res, (error) => { throw error; });
+      assert.equal(res.code, 409);
+      assert.match(res.body.message, /last active owner/i);
+      assert.equal(owner.role, 'owner');
+      assert.equal(owner.active, true);
+    }
+  } finally {
+    User.findById = originalFindById;
+    User.countDocuments = originalCountDocuments;
+  }
+});
+
+test('staff role checks and token revocation reject unauthorized or stale sessions', async () => {
+  const originalFindById = User.findById;
+  const currentUser = { _id: 'staff-token-user', role: 'owner', active: true, tokenVersion: 4 };
+  User.findById = async () => currentUser;
+  try {
+    let managerAdvanced = false;
+    let managerStatus;
+    auth.requireRole('owner')(
+      { user: { role: 'manager' } },
+      { status(code) { managerStatus = code; return this; }, json() { return this; } },
+      () => { managerAdvanced = true; }
+    );
+    assert.equal(managerStatus, 403);
+    assert.equal(managerAdvanced, false);
+
+    const staleToken = jwt.sign({ sub: currentUser._id, role: 'owner', tokenVersion: 3 }, process.env.JWT_SECRET);
+    let staleStatus;
+    let staleAdvanced = false;
+    await auth.requireAuth('staff')(
+      { cookies: { token: staleToken } },
+      { status(code) { staleStatus = code; return this; }, json() { return this; } },
+      () => { staleAdvanced = true; }
+    );
+    assert.equal(staleStatus, 401);
+    assert.equal(staleAdvanced, false);
+
+    const currentToken = jwt.sign({ sub: currentUser._id, role: 'owner', tokenVersion: 4 }, process.env.JWT_SECRET);
+    let currentAdvanced = false;
+    await auth.requireAuth('staff')(
+      { cookies: { token: currentToken } },
+      { status(code) { return this; }, json() { return this; } },
+      () => { currentAdvanced = true; }
+    );
+    assert.equal(currentAdvanced, true);
+  } finally { User.findById = originalFindById; }
+});
+
+test('staff login is limited by email and IP with a higher shared IP ceiling', () => {
+  const authRoutes = require('../src/modules/auth/auth.routes');
+  const loginRoute = authRoutes.stack.find((layer) => layer.route && layer.route.path === '/login').route;
+  const limiters = loginRoute.stack.filter((layer) => typeof layer.handle.resetKey === 'function');
+  assert.equal(limiters.length, 2);
 });
 
 test('forgot-password IP limiter returns 429 after five requests', async () => {

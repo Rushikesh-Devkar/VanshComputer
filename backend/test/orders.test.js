@@ -4,9 +4,12 @@ const mongoose = require('mongoose');
 const Product = require('../src/modules/products/product.model');
 const ShippingSettings = require('../src/modules/orders/shipping.model');
 const Order = require('../src/modules/orders/order.model');
-const { itemsSchema, addressSchema, trackingSchema } = require('../src/modules/orders/schemas');
+const Coupon = require('../src/modules/orders/coupon.model');
+const { itemsSchema, addressSchema, quoteAddressSchema, customerSchema, trackingSchema } = require('../src/modules/orders/schemas');
 const service = require('../src/modules/orders/order.service');
 const controller = require('../src/modules/orders/order.controller');
+const pincodeController = require('../src/modules/orders/pincode.controller');
+const { isMaharashtraPin, MAHARASHTRA_PIN_RANGE } = require('../src/utils/pincode');
 const { buildTrackingUrl, validateHttpsUrl } = require('../src/modules/orders/tracking');
 const orderMails = require('../src/utils/orderMails');
 
@@ -17,6 +20,24 @@ const baseProduct = { _id: new mongoose.Types.ObjectId(productId), name: 'Laptop
 function mockQuoteData(product, settings) {
   Product.find = () => ({ select() { return this; }, session() { return this; }, lean: async () => [product] });
   ShippingSettings.findById = () => ({ session() { return this; }, select() { return this; }, lean: async () => settings });
+}
+
+async function withCoupon(coupon, usageCount, run) {
+  const originalFindOne = Coupon.findOne;
+  const originalCountDocuments = Order.countDocuments;
+  Coupon.findOne = () => ({
+    session() { return this; },
+    lean: async () => coupon,
+  });
+  Order.countDocuments = () => ({
+    session() { return this; },
+    then(resolve, reject) { return Promise.resolve(usageCount).then(resolve, reject); },
+  });
+  try { await run(); }
+  finally {
+    Coupon.findOne = originalFindOne;
+    Order.countDocuments = originalCountDocuments;
+  }
 }
 
 test('courier tracking URLs are HTTPS and never accept javascript URLs', () => {
@@ -56,7 +77,7 @@ test('restockOrder is idempotent and restores refurbished stock to 1', async () 
     assert.equal(claimCount, 2);
     assert.equal(stockUpdate.filter._id, productId);
     assert.deepEqual(stockUpdate.update[0].$set.stock.$add, [{ $ifNull: ['$stock', 0] }, 1]);
-    assert.equal(stockUpdate.update[1].$set.status.$cond[1], 'active');
+    assert.equal(stockUpdate.update[1].$set.status.$cond[2].$cond[1], 'active');
   } finally {
     Order.findOneAndUpdate = originalFindOneAndUpdate;
     Product.updateOne = originalProductUpdate;
@@ -68,9 +89,63 @@ test('checkout item schema rejects client supplied prices and duplicate products
   assert.throws(() => itemsSchema.parse([{ productId, quantity: 1 }, { productId, quantity: 1 }]));
 });
 
+test('checkout customer schema allows a missing, blank, or untrusted email for server replacement', () => {
+  const customer = { name: 'Test User', phone: '9999999999' };
+  assert.equal(customerSchema.parse(customer).email, '');
+  assert.equal(customerSchema.parse({ ...customer, email: '' }).email, '');
+  assert.equal(customerSchema.parse({ ...customer, email: 'not-an-email' }).email, 'not-an-email');
+  assert.equal(customerSchema.parse(customer).whatsappOptIn, false);
+  assert.equal(customerSchema.parse({ ...customer, whatsappOptIn: true }).whatsappOptIn, true);
+  assert.throws(() => customerSchema.parse({ ...customer, whatsappOptIn: 'yes' }));
+  assert.equal(Order.schema.path('customer.whatsappOptIn').defaultValue, false);
+});
+
 test('delivery address rejects states other than Maharashtra', () => {
   assert.equal(addressSchema.parse(validAddress).state, 'Maharashtra');
   assert.throws(() => addressSchema.parse({ ...validAddress, state: 'Gujarat' }));
+});
+
+test('Maharashtra PIN checker uses the configured inclusive range', () => {
+  assert.deepEqual(MAHARASHTRA_PIN_RANGE, { min: 400001, max: 445402 });
+  assert.equal(isMaharashtraPin('400001'), true);
+  assert.equal(isMaharashtraPin('445402'), true);
+  assert.equal(isMaharashtraPin('399999'), false);
+  assert.equal(isMaharashtraPin('445403'), false);
+  assert.equal(isMaharashtraPin('110001'), false);
+  assert.equal(isMaharashtraPin('40001'), false);
+  assert.equal(isMaharashtraPin('abcdef'), false);
+  assert.throws(() => addressSchema.parse({ ...validAddress, pinCode: '110001' }));
+  assert.throws(() => quoteAddressSchema.parse({ state: 'Maharashtra', pinCode: '110001' }));
+  assert.equal(quoteAddressSchema.parse({ state: 'Maharashtra', pinCode: '411018' }).pinCode, '411018');
+});
+
+test('quote rejects an out-of-range PIN when one is provided', async () => {
+  await assert.rejects(
+    service.priceQuote([{ productId, quantity: 1 }], { ...validAddress, pinCode: '110001' }),
+    (error) => error.status === 400 && /Maharashtra PIN codes/.test(error.message)
+  );
+});
+
+test('PIN lookup falls back to the range check when India Post is unavailable', async () => {
+  const originalFetch = global.fetch;
+  pincodeController.clearCache();
+  global.fetch = async () => { throw new Error('test network outage'); };
+  const responses = [];
+  const makeRes = () => ({
+    status(code) { this.statusCode = code; return this; },
+    json(value) { responses.push({ statusCode: this.statusCode || 200, value }); },
+  });
+  try {
+    await pincodeController.lookup({ params: { pin: '411018' } }, makeRes(), (error) => { throw error; });
+    await pincodeController.lookup({ params: { pin: '110001' } }, makeRes(), (error) => { throw error; });
+    assert.deepEqual(responses, [
+      { statusCode: 200, value: { valid: true, city: '', district: '', state: 'Maharashtra' } },
+      { statusCode: 200, value: { valid: false, city: '', district: '', state: '' } },
+    ]);
+  } finally {
+    global.fetch = originalFetch;
+    pincodeController.clearCache();
+  }
 });
 
 test('order model and admin status enums include out for delivery', () => {
@@ -78,10 +153,117 @@ test('order model and admin status enums include out for delivery', () => {
   assert.ok(controller.adminList);
 });
 
+test('admin order search normalizes phones and escapes text across searchable fields', () => {
+  const { filter, query } = controller.buildAdminOrderFilter({
+    q: '94049 48303',
+    status: 'paid',
+    from: '2026-11-01T00:00:00.000Z',
+    to: '2026-11-30T23:59:59.999Z',
+    page: '2',
+    limit: '40',
+    attention: '1',
+  });
+  assert.equal(query.page, 2);
+  assert.equal(query.limit, 40);
+  assert.equal(filter.status, 'paid');
+  assert.equal(filter.$or[0].orderNumber.source, '^94049 48303');
+  assert.equal(filter.$or[1]['customer.phone'].source, '^\\+919404948303$');
+  assert.equal(filter.$or[2]['customer.name'].source, '94049 48303');
+  assert.equal(filter.$and[0].$or[0].status.$in.includes('refund_pending'), true);
+
+  const escaped = controller.buildAdminOrderFilter({ q: 'VC.*' }).filter.$or;
+  assert.equal(escaped[0].orderNumber.source, '^VC\\.\\*');
+  assert.equal(escaped[3]['customer.email'].source, 'VC\\.\\*');
+});
+
+test('admin order listing paginates results and returns total metadata', async () => {
+  const originalCount = Order.countDocuments;
+  const originalFind = Order.find;
+  let skip;
+  let limit;
+  Order.countDocuments = async () => 61;
+  Order.find = () => ({
+    sort() { return this; },
+    skip(value) { skip = value; return this; },
+    limit(value) { limit = value; return this; },
+    lean: async () => [{ orderNumber: 'VC20261121-12345678' }],
+  });
+  try {
+    let responseBody;
+    await controller.adminList({ query: { page: '2', limit: '25' } }, {
+      json(value) { responseBody = value; },
+    }, (error) => { throw error; });
+    assert.equal(skip, 25);
+    assert.equal(limit, 25);
+    assert.deepEqual(responseBody, {
+      items: [{ orderNumber: 'VC20261121-12345678' }],
+      total: 61,
+      page: 2,
+      pages: 3,
+    });
+  } finally {
+    Order.countDocuments = originalCount;
+    Order.find = originalFind;
+  }
+});
+
+test('admin CSV export protects formula-prefixed cells', async () => {
+  const originalFind = Order.find;
+  const chunks = [];
+  const order = {
+    orderNumber: '=HYPERLINK("https://example.invalid")',
+    createdAt: new Date('2026-11-21T10:00:00.000Z'),
+    status: 'paid',
+    paymentStatus: 'captured',
+    customer: { name: '+SUM(1,1)', phone: '+919404948303', email: 'customer@example.invalid' },
+    address: { line1: '12 Main Road', city: 'Pimpri', district: 'Pune', state: 'Maharashtra', pinCode: '411018' },
+    items: [{ name: 'Laptop', quantity: 1 }],
+    subtotal: 100,
+    discount: 0,
+    shippingCharge: 0,
+    total: 100,
+    currency: 'INR',
+  };
+  Order.find = () => ({
+    select() { return this; },
+    sort() { return this; },
+    cursor() {
+      return {
+        async *[Symbol.asyncIterator]() { yield order; },
+      };
+    },
+  });
+  try {
+    const response = {
+      headers: {},
+      set(name, value) { this.headers[name] = value; return this; },
+      write(value) { chunks.push(value); return true; },
+      end() { this.ended = true; },
+    };
+    await controller.adminExport({ query: {} }, response, (error) => { throw error; });
+    const csv = chunks.join('');
+    assert.match(csv, /"'=HYPERLINK/);
+    assert.match(csv, /"'\+SUM/);
+    assert.equal(response.ended, true);
+    assert.match(response.headers['Content-Disposition'], /orders\.csv/);
+  } finally {
+    Order.find = originalFind;
+  }
+});
+
 test('tracking schema accepts only an order number', () => {
   assert.equal(trackingSchema.parse({ orderNumber: 'VC20261025-ABCDEF12' }).orderNumber, 'VC20261025-ABCDEF12');
   assert.equal(trackingSchema.parse({}).orderNumber, undefined);
   assert.throws(() => trackingSchema.parse({ orderNumber: 'VC20261025-ABCDEF12', phone: '9999999999' }));
+});
+
+test('coupon administration routes require owner or manager access', () => {
+  const routes = require('../src/modules/orders/orders.routes');
+  for (const [method, path] of [['get', '/admin/coupons'], ['post', '/admin/coupons'], ['patch', '/admin/coupons/:id']]) {
+    const layer = routes.stack.find((item) => item.route && item.route.path === path && item.route.methods[method]);
+    assert.ok(layer, `${method.toUpperCase()} ${path} should be registered`);
+    assert.equal(layer.route.stack.length, 3);
+  }
 });
 
 test('tracking requires customer login and returns 404 for another customer order', async () => {
@@ -140,6 +322,173 @@ test('quote uses current database price and free delivery defaults', async () =>
   assert.equal(quote.shippingCharge, 0);
   assert.equal(quote.total, 25000);
   assert.equal(quote.items[0].unitPrice, baseProduct.price);
+});
+
+test('coupon quotes calculate percentage and flat discounts with caps and snapshots', async () => {
+  mockQuoteData(baseProduct, { freeDeliveryEnabled: true, freeDeliveryMinimum: null });
+  const now = new Date(Date.now() - 1000);
+  const percent = { _id: new mongoose.Types.ObjectId(), code: 'SAVE10', type: 'percent', value: 10, maxDiscount: 500, minOrder: 0, validFrom: now, validTo: null, active: true, usedCount: 0 };
+  await withCoupon(percent, 0, async () => {
+    const quote = await service.priceQuote([{ productId, quantity: 1 }], validAddress, null, 'save10', 'customer-1');
+    assert.equal(quote.discount, 500);
+    assert.equal(quote.total, 12000);
+    assert.equal(quote.couponSnapshot.code, 'SAVE10');
+    assert.equal(quote.couponSnapshot.discount, 500);
+  });
+  const flat = { ...percent, code: 'FLAT1500', type: 'flat', value: 1500, maxDiscount: null };
+  await withCoupon(flat, 0, async () => {
+    const quote = await service.priceQuote([{ productId, quantity: 1 }], validAddress, null, 'FLAT1500', 'customer-1');
+    assert.equal(quote.discount, 1500);
+    assert.equal(quote.total, 11000);
+  });
+});
+
+test('coupon discount reduces GST tax base while preserving the discounted total', async () => {
+  const product = { ...baseProduct, price: 999.99, gstRate: 18 };
+  mockQuoteData(product, {
+    freeDeliveryEnabled: true,
+    freeDeliveryMinimum: null,
+    gstCalculationEnabled: true,
+    sellerLegalName: 'Vansh Computer',
+    sellerAddress: 'Pimpri, Pune',
+    sellerState: 'Maharashtra',
+    placeOfSupplyState: 'Maharashtra',
+    gstin: '27ABCDE1234F1Z5',
+    gstRate: 18,
+  });
+  const coupon = { _id: new mongoose.Types.ObjectId(), code: 'GSTSAVE', type: 'flat', value: 100, minOrder: 0, validFrom: new Date(Date.now() - 1000), validTo: null, active: true, usedCount: 0 };
+  await withCoupon(coupon, 0, async () => {
+    const quote = await service.priceQuote([{ productId, quantity: 1 }], validAddress, null, 'GSTSAVE', 'customer-1');
+    assert.equal(quote.items[0].discountAmount, 100);
+    assert.equal(quote.items[0].lineTotal, 999.99);
+    assert.equal(quote.taxSnapshot.items[0].grossAmount, 899.99);
+    assert.equal(Number((quote.taxSnapshot.taxableSubtotal + quote.taxSnapshot.totalTax).toFixed(2)), quote.total);
+    assert.equal(quote.total, 899.99);
+  });
+});
+
+test('coupon validation enforces minimum order, expiry, total limit, and per-customer limit', async () => {
+  mockQuoteData(baseProduct, { freeDeliveryEnabled: true, freeDeliveryMinimum: null });
+  const base = { _id: new mongoose.Types.ObjectId(), code: 'VALID', type: 'flat', value: 100, minOrder: 20000, validFrom: new Date(Date.now() - 1000), validTo: null, usageLimit: null, perUserLimit: null, active: true, usedCount: 0 };
+  await withCoupon({ ...base, minOrder: 0 }, 0, async () => {
+    await assert.rejects(service.priceQuote([{ productId, quantity: 1 }], validAddress, null, 'VALID'), (error) => error.status === 401 && /sign in/i.test(error.message));
+  });
+  await withCoupon(base, 0, async () => {
+    await assert.rejects(service.priceQuote([{ productId, quantity: 1 }], validAddress, null, 'VALID', 'customer-1'), (error) => error.status === 400 && /order subtotal/i.test(error.message));
+  });
+  await withCoupon({ ...base, minOrder: 0, validTo: new Date(Date.now() - 1000) }, 0, async () => {
+    await assert.rejects(service.priceQuote([{ productId, quantity: 2 }], validAddress, null, 'VALID', 'customer-1'), (error) => error.status === 400 && /invalid, inactive, or expired/i.test(error.message));
+  });
+  await withCoupon({ ...base, minOrder: 0, usageLimit: 1, usedCount: 1 }, 0, async () => {
+    await assert.rejects(service.priceQuote([{ productId, quantity: 1 }], validAddress, null, 'VALID', 'customer-1'), (error) => error.status === 409 && /reached its usage limit/i.test(error.message));
+  });
+  await withCoupon({ ...base, minOrder: 0, perUserLimit: 1 }, 1, async () => {
+    await assert.rejects(service.priceQuote([{ productId, quantity: 1 }], validAddress, null, 'VALID', 'customer-1'), (error) => error.status === 409 && /usage limit for this coupon/i.test(error.message));
+  });
+});
+
+test('concurrent reservations atomically claim the final coupon use', async () => {
+  mockQuoteData(baseProduct, { freeDeliveryEnabled: true, freeDeliveryMinimum: null });
+  const originalStartSession = mongoose.startSession;
+  const originalProductUpdate = Product.updateOne;
+  const originalOrderCreate = Order.create;
+  const originalCouponFindOne = Coupon.findOne;
+  const originalCouponUpdate = Coupon.updateOne;
+  let usedCount = 0;
+  const coupon = { _id: new mongoose.Types.ObjectId(), code: 'ONELEFT', type: 'flat', value: 100, minOrder: 0, validFrom: new Date(Date.now() - 1000), validTo: null, usageLimit: 1, perUserLimit: null, active: true, usedCount: 0 };
+  mongoose.startSession = async () => ({ withTransaction: (callback) => callback(), endSession: async () => {} });
+  Product.updateOne = async () => ({ modifiedCount: 1 });
+  Order.create = async (documents) => documents.map((document) => ({ ...document }));
+  Coupon.findOne = () => ({ session() { return this; }, lean: async () => ({ ...coupon, usedCount: 0 }) });
+  Coupon.updateOne = async (filter) => {
+    if (!filter.active || usedCount >= filter.usedCount.$lt) return { modifiedCount: 0 };
+    usedCount++;
+    return { modifiedCount: 1 };
+  };
+  const reservation = () => service.reserveAndCreate({
+    customer: { name: 'Test', phone: '+919999999999' },
+    customerAccountId: 'customer-one',
+    address: validAddress,
+    items: [{ productId, quantity: 1 }],
+    couponCode: 'ONELEFT',
+    expectedTotal: 12400,
+    reservationMinutes: 15,
+  });
+  try {
+    const results = await Promise.allSettled([reservation(), reservation()]);
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    assert.equal(results.filter((result) => result.status === 'rejected' && result.reason.status === 409).length, 1);
+    assert.equal(usedCount, 1);
+  } finally {
+    mongoose.startSession = originalStartSession;
+    Product.updateOne = originalProductUpdate;
+    Order.create = originalOrderCreate;
+    Coupon.findOne = originalCouponFindOne;
+    Coupon.updateOne = originalCouponUpdate;
+  }
+});
+
+test('expiring or cancelling a pending reservation releases its coupon usage once', async () => {
+  const originalStartSession = mongoose.startSession;
+  const originalFindOneAndUpdate = Order.findOneAndUpdate;
+  const originalProductUpdate = Product.updateOne;
+  const originalCouponUpdate = Coupon.updateOne;
+  let couponReleases = 0;
+  let updateCalls = 0;
+  const reservedOrder = {
+    orderNumber: 'VC-COUPON-1',
+    items: [{ product: productId, quantity: 1 }],
+    couponSnapshot: { couponId: new mongoose.Types.ObjectId(), code: 'RELEASE' },
+  };
+  mongoose.startSession = async () => ({ withTransaction: (callback) => callback(), endSession: async () => {} });
+  Order.findOneAndUpdate = async () => (++updateCalls === 1 ? reservedOrder : null);
+  Product.updateOne = async () => ({ modifiedCount: 1 });
+  Coupon.updateOne = async (filter, update) => {
+    assert.equal(filter._id, reservedOrder.couponSnapshot.couponId);
+    assert.equal(update.$inc.usedCount, -1);
+    couponReleases++;
+    return { modifiedCount: 1 };
+  };
+  try {
+    await service.releaseReservation('order-to-release', 'expired');
+    await service.releaseReservation('order-to-release', 'cancelled');
+    assert.equal(couponReleases, 1);
+  } finally {
+    mongoose.startSession = originalStartSession;
+    Order.findOneAndUpdate = originalFindOneAndUpdate;
+    Product.updateOne = originalProductUpdate;
+    Coupon.updateOne = originalCouponUpdate;
+  }
+});
+
+test('GST-inclusive quote rounds tax to cents without changing checkout total', async () => {
+  const product = { ...baseProduct, price: 999.99, gstRate: 18 };
+  mockQuoteData(product, {
+    freeDeliveryEnabled: false,
+    freeDeliveryMinimum: null,
+    gstCalculationEnabled: true,
+    sellerLegalName: 'Vansh Computer',
+    sellerAddress: 'Pimpri, Pune',
+    sellerState: 'Maharashtra',
+    placeOfSupplyState: 'Maharashtra',
+    gstin: '27ABCDE1234F1Z5',
+    gstRate: 12,
+    shippingGstRate: 5,
+  });
+  const quote = await service.priceQuote([{ productId, quantity: 1 }], validAddress);
+  assert.equal(quote.items[0].gstRate, 18);
+  assert.equal(quote.items[0].taxableValue, 847.45);
+  assert.equal(quote.items[0].taxAmount, 152.54);
+  assert.equal(quote.items[0].cgst, 76.27);
+  assert.equal(quote.items[0].sgst, 76.27);
+  assert.equal(quote.taxSnapshot.shipping.taxableValue, 523.81);
+  assert.equal(quote.taxSnapshot.shipping.taxAmount, 26.19);
+  assert.equal(quote.total, 1549.99);
+  assert.equal(
+    Number((quote.taxSnapshot.taxableSubtotal + quote.taxSnapshot.totalTax).toFixed(2)),
+    quote.total
+  );
+  assert.equal(quote.taxSnapshot.intraState, true);
 });
 
 test('shipping charge applies when free delivery is off', async () => {
@@ -276,7 +625,7 @@ test('create reuses a live prior checkout but rejects an expired prior checkout'
     termsAccepted: true,
     policyVersion: '2026-01',
   };
-  const req = { body, user: { role: 'customer', email: 'test@example.com', _id: 'customer-one' } };
+  const req = { body, user: { role: 'customer', email: 'test@example.com', phone: '+919999999999', phoneVerifiedAt: new Date(), _id: 'customer-one' } };
   const originalFindOne = Order.findOne;
 
   try {
@@ -318,6 +667,118 @@ test('create reuses a live prior checkout but rejects an expired prior checkout'
       RAZORPAY_KEY_SECRET: saved.keySecret,
       RAZORPAY_WEBHOOK_SECRET: saved.webhookSecret,
     })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('create always stores the authenticated account email instead of the client email', async () => {
+  const savedEnv = Object.fromEntries(
+    ['PAYMENT_MODE', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET']
+      .map((key) => [key, process.env[key]])
+  );
+  process.env.PAYMENT_MODE = 'test';
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_example123';
+  process.env.RAZORPAY_KEY_SECRET = 'test-secret';
+  process.env.RAZORPAY_WEBHOOK_SECRET = 'webhook-secret';
+
+  const body = {
+    customer: { name: 'Test User', phone: '9999999999', email: 'attacker@example.net', gstin: '', whatsappOptIn: true },
+    address: validAddress,
+    items: [{ productId, quantity: 1 }],
+    expectedTotal: 12500,
+    checkoutRequestId: '123e4567-e89b-42d3-a456-426614174000',
+    accessToken: 'A'.repeat(43),
+    termsAccepted: true,
+    policyVersion: '2026-01',
+  };
+  const order = {
+    orderNumber: 'VC20261206-12345678',
+    status: 'pending_payment',
+    total: 12500,
+    currency: 'INR',
+    reservationExpiresAt: new Date(Date.now() + 600000),
+    customer: { name: 'Test User', phone: '+919999999999', email: 'buyer@example.com' },
+    items: [{ name: 'Laptop', quantity: 1, unitPrice: 12500, warrantyMonths: 6 }],
+    statusHistory: [],
+    async save() {},
+  };
+  const originalFindOne = Order.findOne;
+  const originalReserveAndCreate = service.reserveAndCreate;
+  const originalFetch = global.fetch;
+  let reservedCustomer;
+
+  try {
+    Order.findOne = () => ({ select: async () => null });
+    service.reserveAndCreate = async (input) => {
+      reservedCustomer = input.customer;
+      return { order, quote: { total: 12500 } };
+    };
+    global.fetch = async () => ({
+      ok: true,
+      async json() { return { id: 'order_created', amount: 1250000, currency: 'INR' }; },
+    });
+
+    let status;
+    let payload;
+    const response = {
+      status(code) { status = code; return this; },
+      json(value) { payload = value; return this; },
+    };
+    await controller.create({
+      body,
+      user: { role: 'customer', email: 'buyer@example.com', phone: '+919999999999', phoneVerifiedAt: new Date(), _id: 'customer-one' },
+    }, response, (error) => { throw error; });
+
+    assert.equal(status, 201);
+    assert.equal(reservedCustomer.email, 'buyer@example.com');
+    assert.equal(reservedCustomer.whatsappOptIn, true);
+    assert.equal(payload.customer.email, 'buyer@example.com');
+  } finally {
+    Order.findOne = originalFindOne;
+    service.reserveAndCreate = originalReserveAndCreate;
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('create rejects customers who have not verified their account phone', async () => {
+  const savedEnv = Object.fromEntries(
+    ['PAYMENT_MODE', 'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET']
+      .map((key) => [key, process.env[key]])
+  );
+  process.env.PAYMENT_MODE = 'test';
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_example123';
+  process.env.RAZORPAY_KEY_SECRET = 'test-secret';
+  process.env.RAZORPAY_WEBHOOK_SECRET = 'webhook-secret';
+  const res = {
+    code: 200,
+    body: null,
+    status(code) { this.code = code; return this; },
+    json(value) { this.body = value; return this; },
+  };
+  try {
+    await controller.create({
+      body: {
+        customer: { name: 'Test User', phone: '9999999999', email: 'buyer@example.com', gstin: '', whatsappOptIn: false },
+        address: validAddress,
+        items: [{ productId, quantity: 1 }],
+        expectedTotal: 12500,
+        checkoutRequestId: '123e4567-e89b-42d3-a456-426614174000',
+        accessToken: 'A'.repeat(43),
+        termsAccepted: true,
+        policyVersion: '2026-01',
+      },
+      user: { role: 'customer', email: 'buyer@example.com', phone: '+919999999999', _id: 'customer-unverified' },
+    }, res, (error) => { throw error; });
+    assert.equal(res.code, 403);
+    assert.match(res.body.message, /verify your account phone/i);
+  } finally {
+    for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }

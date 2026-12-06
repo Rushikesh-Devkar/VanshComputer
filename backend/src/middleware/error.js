@@ -1,4 +1,26 @@
 ﻿const { ZodError } = require('zod');
+const crypto = require('crypto');
+
+const redactLogValue = (value) => String(value || '')
+  .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
+  .replace(/\b((?:access|refresh|id)?[_-]?(?:token|secret|password|api[_-]?key|authorization|cookie))\b(\s*[:=]\s*|\s+)[^\s,;]+/gi, '$1$2[REDACTED]')
+  .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_TOKEN]')
+  .replace(/([?&])[^\s"'<>]+/g, '$1[REDACTED_QUERY]');
+
+const logStack = (error) => {
+  if (!error || typeof error.stack !== 'string') return;
+  for (const line of error.stack.split(/\r?\n/).slice(0, 8)) {
+    console.error(redactLogValue(line));
+  }
+};
+
+exports.logProcessError = (context, error) => {
+  const errorId = crypto.randomBytes(4).toString('hex');
+  const name = redactLogValue(error && error.name || 'Error');
+  const message = redactLogValue(error && error.message || String(error || 'Unknown error'));
+  console.error(`${context} [${errorId}] ${name}: ${message}`);
+  logStack(error);
+};
 
 exports.notFound = (req, res) => res.status(404).json({ message: 'Route not found' });
 
@@ -35,6 +57,12 @@ exports.errorHandler = (err, req, res, next) => {
   if (err.name === 'CastError') {
     return res.status(400).json({ message: 'Invalid id' });
   }
-  console.error('Unhandled request error:', err && err.name || 'Error');
-  res.status(500).json({ message: 'Something went wrong' });
+  const errorId = crypto.randomBytes(4).toString('hex');
+  const method = redactLogValue(req.method || 'UNKNOWN');
+  const path = redactLogValue(String(req.path || req.url || '').split('?')[0]);
+  const name = redactLogValue(err && err.name || 'Error');
+  const message = redactLogValue(err && err.message || 'Unknown error');
+  console.error(`Unhandled request error [${errorId}] ${method} ${path} ${name}: ${message}`);
+  logStack(err);
+  res.status(500).json({ message: 'Something went wrong', errorId });
 };
